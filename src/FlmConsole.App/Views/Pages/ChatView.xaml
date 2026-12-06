@@ -108,6 +108,21 @@
                                        Style="{StaticResource FaintText}"
                                        HorizontalAlignment="Center"
                                        Margin="0,4,0,0" />
+
+                            <!-- Explains an empty model picker. -->
+                            <Border Background="{DynamicResource AmberBgBrush}"
+                                    BorderBrush="{DynamicResource AmberBorderBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="6"
+                                    Padding="10,7"
+                                    Margin="0,14,0,0"
+                                    MaxWidth="380"
+                                    Visibility="{Binding ModelHint, Converter={StaticResource StringNotEmptyToVisibility}}">
+                                <TextBlock Text="{Binding ModelHint}"
+                                           FontSize="11.5"
+                                           TextWrapping="Wrap"
+                                           Foreground="{DynamicResource AmberBrush}" />
+                            </Border>
                         </StackPanel>
 
                         <ItemsControl ItemsSource="{Binding Messages}">

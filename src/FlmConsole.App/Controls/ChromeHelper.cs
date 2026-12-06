@@ -39,12 +39,12 @@ public static class ChromeHelper
         window.Background = System.Windows.Media.Brushes.Transparent;
 
         // WindowChrome is an attached property, not a Window member.
+        // CaptionHeight must be non-negative; 0 removes the system caption
+        // entirely. Aero Snap still works because ResizeBorderThickness is set
+        // and the app calls DragMove from its own drag surface.
         WindowChrome.SetWindowChrome(window, new WindowChrome
         {
-            // A negative caption height keeps Aero Snap and the native maximise
-            // behaviour while drawing no caption of its own. The app supplies the
-            // drag surface through IsDragArea, which calls DragMove directly.
-            CaptionHeight = -1,
+            CaptionHeight = 0,
             ResizeBorderThickness = new Thickness(ResizeBorder),
             GlassFrameThickness = new Thickness(0),
             CornerRadius = new CornerRadius(0),
@@ -90,7 +90,7 @@ public static class ChromeHelper
 
     private static void OnDragAreaMouseDown(object sender, MouseButtonEventArgs e)
     {
-        if (sender is not FrameworkElement element || e.ClickCount != 1)
+        if (sender is not FrameworkElement element)
         {
             return;
         }
@@ -107,9 +107,32 @@ public static class ChromeHelper
             source = System.Windows.Media.VisualTreeHelper.GetParent(source);
         }
 
-        if (Window.GetWindow(element) is { } window)
+        if (Window.GetWindow(element) is not { } window)
         {
-            window.DragMove();
+            return;
+        }
+
+        // A custom caption no longer gets the system double-click behaviour.
+        if (e.ClickCount == 2)
+        {
+            window.WindowState = window.WindowState == WindowState.Maximized
+                ? WindowState.Normal
+                : WindowState.Maximized;
+            e.Handled = true;
+            return;
+        }
+
+        if (e.ClickCount == 1)
+        {
+            try
+            {
+                window.DragMove();
+            }
+            catch (InvalidOperationException)
+            {
+                // The mouse was released before the drag could start.
+            }
+
             e.Handled = true;
         }
     }

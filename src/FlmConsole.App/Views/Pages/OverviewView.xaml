@@ -182,20 +182,30 @@
                                 <TextBlock Text="最近活动" Style="{StaticResource H2Text}" />
                             </Border>
                             <Border Background="{DynamicResource LogBgBrush}" CornerRadius="0,0,11,11">
-                                <ScrollViewer Height="170" VerticalScrollBarVisibility="Auto" Style="{StaticResource SlimScrollViewer}">
-                                    <ItemsControl ItemsSource="{Binding RecentActivity}" Margin="12,10">
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate>
-                                                <TextBlock Text="{Binding}"
-                                                           FontFamily="{StaticResource MonoFont}"
-                                                           FontSize="11.5"
-                                                           Foreground="{DynamicResource LogTextBrush}"
-                                                           TextWrapping="Wrap"
-                                                           Margin="0,0,0,3" />
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
-                                </ScrollViewer>
+                                <Grid Height="170">
+                                    <TextBlock Text="暂无活动。启动服务后，日志会显示在这里。"
+                                               Margin="12,10"
+                                               FontFamily="{StaticResource MonoFont}"
+                                               FontSize="11.5"
+                                               Foreground="{DynamicResource LogDimBrush}"
+                                               TextWrapping="Wrap"
+                                               Visibility="{Binding RecentActivity.Count, Converter={StaticResource ZeroToVisibility}}" />
+
+                                    <ScrollViewer VerticalScrollBarVisibility="Auto" Style="{StaticResource SlimScrollViewer}">
+                                        <ItemsControl ItemsSource="{Binding RecentActivity}" Margin="12,10">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding}"
+                                                               FontFamily="{StaticResource MonoFont}"
+                                                               FontSize="11.5"
+                                                               Foreground="{DynamicResource LogTextBrush}"
+                                                               TextWrapping="Wrap"
+                                                               Margin="0,0,0,3" />
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </ScrollViewer>
+                                </Grid>
                             </Border>
                         </StackPanel>
                     </Border>

@@ -231,7 +231,16 @@ public sealed partial class ChatViewModel : PageViewModel
         SelectedModel = ChatModels.FirstOrDefault();
         UpdateThinkingSupport();
         UpdateCanSend();
+
+        // An empty picker is confusing; explain what is missing instead.
+        ModelHint = ChatModels.Count == 0
+            ? "没有已安装的对话模型。请先在「模型库」下载一个 LLM 并启动服务。"
+            : string.Empty;
     }
+
+    /// <summary>Explains why the model picker may be empty.</summary>
+    [ObservableProperty]
+    private string _modelHint = string.Empty;
 
     partial void OnSelectedModelChanged(FlmModel? value) => UpdateThinkingSupport();
 

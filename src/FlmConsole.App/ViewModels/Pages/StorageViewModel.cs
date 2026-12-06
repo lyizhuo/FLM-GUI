@@ -72,6 +72,46 @@ public sealed partial class StorageViewModel : PageViewModel
     [ObservableProperty]
     private bool _isVerifying;
 
+    /// <summary>A warning about the configured path, empty when it looks right.</summary>
+    [ObservableProperty]
+    private string _pathWarning = string.Empty;
+
+    /// <summary>
+    /// Flags a path that contains no packages but does contain a
+    /// <c>models</c> folder, which means FLM_MODEL_PATH points one level high.
+    /// </summary>
+    private static string DetectMisplacedPath(string path)
+    {
+        try
+        {
+            if (!Directory.Exists(path))
+            {
+                return "该目录不存在。FLM 会在首次下载时创建它。";
+            }
+
+            var hasModelPackages = Directory.EnumerateDirectories(path)
+                .Any(d => File.Exists(Path.Combine(d, "config.json")));
+
+            if (hasModelPackages)
+            {
+                return string.Empty;
+            }
+
+            var nested = Path.Combine(path, "models");
+            if (Directory.Exists(nested))
+            {
+                return $"该目录下没有模型包，但存在 models 子目录。FLM_MODEL_PATH 可能设高了一层，" +
+                       $"应指向 {nested}";
+            }
+
+            return string.Empty;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return $"无法读取该目录：{ex.Message}";
+        }
+    }
+
     // ---------------------------------------------------------------- lifecycle
 
     protected override async Task OnFirstActivateAsync(CancellationToken cancellationToken)
@@ -92,6 +132,10 @@ public sealed partial class StorageViewModel : PageViewModel
         PathSourceText = IsCustomPath
             ? "来源：用户环境变量 FLM_MODEL_PATH"
             : "来源：默认值（未设置 FLM_MODEL_PATH）";
+
+        // A path that holds no model folders but does contain a "models"
+        // subfolder is almost certainly pointed one level too high.
+        PathWarning = DetectMisplacedPath(CurrentPath);
 
         var locator = new FlmLocator(Microsoft.Extensions.Logging.Abstractions.NullLogger<FlmLocator>.Instance);
         ExecutablePath = locator.ExecutablePath ?? "未找到 flm.exe";

@@ -267,7 +267,16 @@
                             </Border>
 
                             <Border Background="{DynamicResource LogBgBrush}" CornerRadius="0,0,11,11">
-                                <ScrollViewer x:Name="LogScroll" Height="180" VerticalScrollBarVisibility="Auto" Style="{StaticResource SlimScrollViewer}">
+                                <Grid>
+                                    <TextBlock Text="尚未启动服务。启动后这里显示 serve 的实时输出。"
+                                               Margin="12,10"
+                                               FontFamily="{StaticResource MonoFont}"
+                                               FontSize="11.5"
+                                               Foreground="{DynamicResource LogDimBrush}"
+                                               TextWrapping="Wrap"
+                                               Visibility="{Binding LogLines.Count, Converter={StaticResource ZeroToVisibility}}" />
+
+                                    <ScrollViewer x:Name="LogScroll" Height="180" VerticalScrollBarVisibility="Auto" Style="{StaticResource SlimScrollViewer}">
                                     <ItemsControl ItemsSource="{Binding LogLines}" Margin="12,10">
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate>
@@ -280,7 +289,8 @@
                                             </DataTemplate>
                                         </ItemsControl.ItemTemplate>
                                     </ItemsControl>
-                                </ScrollViewer>
+                                    </ScrollViewer>
+                                </Grid>
                             </Border>
                         </StackPanel>
                     </Border>
