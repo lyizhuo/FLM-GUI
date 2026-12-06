@@ -1,0 +1,116 @@
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Shell;
+
+namespace FlmConsole.App.Controls;
+
+/// <summary>
+/// A borderless window that keeps the native resize border, snap layouts and
+/// dragging, but draws no system caption.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Keeping <see cref="WindowChrome"/> rather than <c>WindowStyle=None</c> matters:
+/// a plain borderless window loses window snapping, the resize frame and the
+/// Windows 11 maximise behaviour. This class keeps them and only removes the
+/// caption, which is what modern desktop apps do.
+/// </para>
+/// <para>
+/// The title bar area is marked with the attached property
+/// <see cref="IsDragAreaProperty"/>; controls placed inside it stay clickable
+/// because hit testing is arranged per element.
+/// </para>
+/// </remarks>
+public static class ChromeHelper
+{
+    private const double ResizeBorder = 6;
+    private const double CaptionHeight = 40;
+
+    /// <summary>
+    /// Applies the borderless-with-native-behaviour chrome.
+    /// </summary>
+    public static void Apply(Window window)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+
+        window.WindowStyle = WindowStyle.SingleBorderWindow;
+        window.AllowsTransparency = false;
+        window.ResizeMode = ResizeMode.CanResize;
+        window.Background = System.Windows.Media.Brushes.Transparent;
+
+        // WindowChrome is an attached property, not a Window member.
+        WindowChrome.SetWindowChrome(window, new WindowChrome
+        {
+            // A negative caption height keeps Aero Snap and the native maximise
+            // behaviour while drawing no caption of its own. The app supplies the
+            // drag surface through IsDragArea, which calls DragMove directly.
+            CaptionHeight = -1,
+            ResizeBorderThickness = new Thickness(ResizeBorder),
+            GlassFrameThickness = new Thickness(0),
+            CornerRadius = new CornerRadius(0),
+            UseAeroCaptionButtons = false,
+        });
+    }
+
+    /// <summary>
+    /// Marks an element as part of the draggable title bar.
+    /// </summary>
+    public static void SetIsDragArea(DependencyObject element, bool value) =>
+        element.SetValue(IsDragAreaProperty, value);
+
+    public static bool GetIsDragArea(DependencyObject element) =>
+        (bool)element.GetValue(IsDragAreaProperty);
+
+    /// <summary>
+    /// True when the element belongs to the window's drag area.
+    /// </summary>
+    public static readonly DependencyProperty IsDragAreaProperty =
+        DependencyProperty.RegisterAttached(
+            "IsDragArea",
+            typeof(bool),
+            typeof(ChromeHelper),
+            new FrameworkPropertyMetadata(false, OnIsDragAreaChanged));
+
+    private static void OnIsDragAreaChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is not FrameworkElement element)
+        {
+            return;
+        }
+
+        if (e.NewValue is true)
+        {
+            element.MouseLeftButtonDown += OnDragAreaMouseDown;
+        }
+        else
+        {
+            element.MouseLeftButtonDown -= OnDragAreaMouseDown;
+        }
+    }
+
+    private static void OnDragAreaMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not FrameworkElement element || e.ClickCount != 1)
+        {
+            return;
+        }
+
+        // Do not steal the click from an interactive child (button, text box).
+        var source = e.OriginalSource as DependencyObject;
+        while (source is not null && source != element)
+        {
+            if (source is System.Windows.Controls.Primitives.ButtonBase or System.Windows.Controls.TextBox)
+            {
+                return;
+            }
+
+            source = System.Windows.Media.VisualTreeHelper.GetParent(source);
+        }
+
+        if (Window.GetWindow(element) is { } window)
+        {
+            window.DragMove();
+            e.Handled = true;
+        }
+    }
+}

@@ -1,0 +1,247 @@
+<UserControl x:Class="FlmConsole.App.Views.Pages.OverviewView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d"
+             d:DesignHeight="800" d:DesignWidth="1100">
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Style="{StaticResource SlimScrollViewer}">
+        <Grid Margin="22,20,22,28">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <!-- ============================================ stat cards -->
+            <UniformGrid Grid.Row="0" Columns="4" Margin="0,0,0,16">
+                <!-- installed -->
+                <Border Style="{StaticResource Card}" Margin="0,0,10,0" Padding="15,14">
+                    <StackPanel>
+                        <TextBlock Text="本机已装模型" Style="{StaticResource FaintText}" />
+                        <StackPanel Orientation="Horizontal" Margin="0,5,0,0">
+                            <TextBlock Text="{Binding InstalledCount}" Style="{StaticResource StatValueText}" />
+                            <TextBlock Text="{Binding CatalogCount, StringFormat={}/ {0}}"
+                                       FontSize="12"
+                                       VerticalAlignment="Bottom"
+                                       Margin="4,0,0,4"
+                                       Foreground="{DynamicResource TextSoftBrush}" />
+                        </StackPanel>
+                        <Border Height="4" CornerRadius="2" Background="{DynamicResource BorderSoftBrush}" Margin="0,8,0,0">
+                            <Border HorizontalAlignment="Left"
+                                    CornerRadius="2"
+                                    Background="{DynamicResource GreenBrush}">
+                                <Border.Width>
+                                    <MultiBinding Converter="{StaticResource RatioToWidth}">
+                                        <Binding Path="InstalledRatio" />
+                                        <Binding Path="ActualWidth" ElementName="InstalledTrack" />
+                                    </MultiBinding>
+                                </Border.Width>
+                            </Border>
+                        </Border>
+                        <TextBlock x:Name="InstalledTrack" Text="{Binding InstalledFootprint}" Style="{StaticResource FaintText}" Margin="0,7,0,0" />
+                    </StackPanel>
+                </Border>
+
+                <!-- server -->
+                <Border Style="{StaticResource Card}" Margin="0,0,10,0" Padding="15,14">
+                    <StackPanel>
+                        <TextBlock Text="当前服务模式" Style="{StaticResource FaintText}" />
+                        <TextBlock Text="{Binding ServerHeadline}"
+                                   Style="{StaticResource StatValueText}"
+                                   Margin="0,5,0,0" />
+                        <StackPanel Orientation="Horizontal" Margin="0,7,0,0">
+                            <Border Style="{StaticResource PillBorder}"
+                                    Background="{DynamicResource GreenBgBrush}"
+                                    BorderBrush="{DynamicResource GreenBorderBrush}"
+                                    Visibility="{Binding ServerHealthy, Converter={StaticResource BoolToVisibility}}">
+                                <TextBlock Text="健康" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource GreenBrush}" />
+                            </Border>
+                            <Border Style="{StaticResource PillBorder}"
+                                    Background="{DynamicResource BgSubtleBrush}"
+                                    BorderBrush="{DynamicResource BorderBrush}"
+                                    Margin="6,0,0,0">
+                                <TextBlock Text="{Binding ServerEndpoint}"
+                                           FontFamily="{StaticResource MonoFont}"
+                                           FontSize="10"
+                                           Foreground="{DynamicResource TextMutedBrush}" />
+                            </Border>
+                        </StackPanel>
+                        <TextBlock Text="{Binding ServerStatusText}" Style="{StaticResource FaintText}" Margin="0,7,0,0" />
+                    </StackPanel>
+                </Border>
+
+                <!-- npu -->
+                <Border Style="{StaticResource Card}" Margin="0,0,10,0" Padding="15,14">
+                    <StackPanel>
+                        <TextBlock Text="NPU 负载" Style="{StaticResource FaintText}" />
+                        <TextBlock Text="{Binding NpuPercentText}" Style="{StaticResource StatValueText}" Margin="0,5,0,0" />
+                        <Border Height="4" CornerRadius="2" Background="{DynamicResource BorderSoftBrush}" Margin="0,8,0,0">
+                            <Border HorizontalAlignment="Left" CornerRadius="2" Background="{DynamicResource BlueBrush}">
+                                <Border.Width>
+                                    <MultiBinding Converter="{StaticResource RatioToWidth}">
+                                        <Binding Path="NpuPercent" />
+                                        <Binding Path="ActualWidth" ElementName="NpuTrack" />
+                                    </MultiBinding>
+                                </Border.Width>
+                            </Border>
+                        </Border>
+                        <TextBlock x:Name="NpuTrack" Text="{Binding NpuFootprint}" Style="{StaticResource FaintText}" Margin="0,7,0,0" />
+                    </StackPanel>
+                </Border>
+
+                <!-- version -->
+                <Border Style="{StaticResource Card}" Padding="15,14">
+                    <StackPanel>
+                        <TextBlock Text="FLM Core" Style="{StaticResource FaintText}" />
+                        <TextBlock Text="{Binding InstalledVersion}" Style="{StaticResource StatValueText}" Margin="0,5,0,0" />
+                        <Border Style="{StaticResource PillBorder}"
+                                HorizontalAlignment="Left"
+                                Margin="0,7,0,0"
+                                Background="{DynamicResource AmberBgBrush}"
+                                BorderBrush="{DynamicResource AmberBorderBrush}"
+                                Visibility="{Binding HasUpdate, Converter={StaticResource BoolToVisibility}}">
+                            <TextBlock FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource AmberBrush}">
+                                <Run Text="有新版" />
+                                <Run Text="{Binding UpdateAvailableVersion, Mode=OneWay}" />
+                            </TextBlock>
+                        </Border>
+                        <TextBlock Text="{Binding InstallLocation}"
+                                   Style="{StaticResource FaintText}"
+                                   TextTrimming="CharacterEllipsis"
+                                   Margin="0,7,0,0" />
+                    </StackPanel>
+                </Border>
+            </UniformGrid>
+
+            <!-- ============================================ content -->
+            <Grid Grid.Row="1">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="330" />
+                </Grid.ColumnDefinitions>
+
+                <!-- resident models + activity -->
+                <StackPanel Grid.Column="0" Margin="0,0,12,0">
+                    <Border Style="{StaticResource Card}" Margin="0,0,0,14">
+                        <StackPanel>
+                            <Border Padding="16,14" BorderBrush="{DynamicResource BorderSoftBrush}" BorderThickness="0,0,0,1">
+                                <StackPanel>
+                                    <TextBlock Text="已加载到 NPU" Style="{StaticResource H2Text}" />
+                                    <TextBlock Text="每个类型同一时刻只能驻留一个模型"
+                                               Style="{StaticResource FaintText}"
+                                               Margin="0,2,0,0" />
+                                </StackPanel>
+                            </Border>
+
+                            <ItemsControl ItemsSource="{Binding LoadedModels}" Margin="8">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="8,7">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Border Grid.Column="0"
+                                                    Width="30" Height="30"
+                                                    CornerRadius="6"
+                                                    Background="{DynamicResource BlueBgBrush}"
+                                                    Margin="0,0,10,0">
+                                                <TextBlock Text="{Binding KindLabel}"
+                                                           FontSize="9.5"
+                                                           FontWeight="Bold"
+                                                           HorizontalAlignment="Center"
+                                                           VerticalAlignment="Center"
+                                                           Foreground="{DynamicResource BlueBrush}" />
+                                            </Border>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding Tag}"
+                                                           FontFamily="{StaticResource MonoFont}"
+                                                           FontSize="12.5"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource TextStrongBrush}" />
+                                                <TextBlock Text="{Binding Detail}"
+                                                           Style="{StaticResource FaintText}"
+                                                           Margin="0,1,0,0" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+
+                            <TextBlock Text="服务未运行时没有驻留模型"
+                                       Style="{StaticResource FaintText}"
+                                       Margin="16,4,16,14"
+                                       Visibility="{Binding LoadedModels.Count, Converter={StaticResource ZeroToVisibility}}" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource Card}">
+                        <StackPanel>
+                            <Border Padding="16,14" BorderBrush="{DynamicResource BorderSoftBrush}" BorderThickness="0,0,0,1">
+                                <TextBlock Text="最近活动" Style="{StaticResource H2Text}" />
+                            </Border>
+                            <Border Background="{DynamicResource LogBgBrush}" CornerRadius="0,0,11,11">
+                                <ScrollViewer Height="170" VerticalScrollBarVisibility="Auto" Style="{StaticResource SlimScrollViewer}">
+                                    <ItemsControl ItemsSource="{Binding RecentActivity}" Margin="12,10">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding}"
+                                                           FontFamily="{StaticResource MonoFont}"
+                                                           FontSize="11.5"
+                                                           Foreground="{DynamicResource LogTextBrush}"
+                                                           TextWrapping="Wrap"
+                                                           Margin="0,0,0,3" />
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </ScrollViewer>
+                            </Border>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- environment -->
+                <Border Grid.Column="1" Style="{StaticResource Card}" VerticalAlignment="Top">
+                    <StackPanel>
+                        <Border Padding="16,14" BorderBrush="{DynamicResource BorderSoftBrush}" BorderThickness="0,0,0,1">
+                            <TextBlock Text="环境" Style="{StaticResource H2Text}" />
+                        </Border>
+                        <StackPanel Margin="16,12">
+                            <Grid Margin="0,0,0,9">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="112" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="平台" Style="{StaticResource MutedText}" />
+                                <TextBlock Grid.Column="1" Text="{Binding PlatformSummary}" Style="{StaticResource BodyText}" FontSize="12" TextWrapping="Wrap" />
+                            </Grid>
+
+                            <Border Style="{StaticResource Divider}" Margin="0,0,0,9" />
+
+                            <Grid Margin="0,0,0,9">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="112" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="FLM 位置" Style="{StaticResource MutedText}" />
+                                <TextBlock Grid.Column="1" Text="{Binding InstallLocation}" FontFamily="{StaticResource MonoFont}" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextBrush}" />
+                            </Grid>
+
+                            <Border Style="{StaticResource Divider}" Margin="0,0,0,9" />
+
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="112" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="模型目录" Style="{StaticResource MutedText}" />
+                                <TextBlock Grid.Column="1" Text="{Binding ModelDirectory}" FontFamily="{StaticResource MonoFont}" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextBrush}" />
+                            </Grid>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </Grid>
+    </ScrollViewer>
+</UserControl>

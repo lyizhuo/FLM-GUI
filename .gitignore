@@ -53,3 +53,7 @@ npm-debug.log*
 *.log
 scratch/
 tmp/
+
+# ---- local render output ----
+scratch/
+snapshots/

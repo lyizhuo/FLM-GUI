@@ -1,0 +1,233 @@
+using System.IO;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using FlmConsole.App.Services;
+using FlmConsole.App.Theme;
+using FlmConsole.Core.Cli;
+using FlmConsole.Core.Update;
+using Microsoft.Extensions.Logging;
+
+namespace FlmConsole.App.ViewModels.Pages;
+
+/// <summary>
+/// Updates, download preferences, application behaviour and diagnostics.
+/// </summary>
+public sealed partial class SettingsViewModel : PageViewModel
+{
+    private readonly IUpdateService _updates;
+    private readonly IThemeService _theme;
+    private readonly INotificationService _notifications;
+    private readonly IFlmCli _cli;
+    private readonly ILogger<SettingsViewModel> _logger;
+
+    public SettingsViewModel(
+        IUpdateService updates,
+        IThemeService theme,
+        INotificationService notifications,
+        IFlmCli cli,
+        ILogger<SettingsViewModel> logger)
+    {
+        _updates = updates;
+        _theme = theme;
+        _notifications = notifications;
+        _cli = cli;
+        _logger = logger;
+    }
+
+    // ---------------------------------------------------------------- update
+
+    [ObservableProperty]
+    private string _installedVersion = "—";
+
+    [ObservableProperty]
+    private string? _latestVersion;
+
+    [ObservableProperty]
+    private string? _releaseNotes;
+
+    [ObservableProperty]
+    private bool _hasUpdate;
+
+    [ObservableProperty]
+    private bool _isCheckingUpdate;
+
+    [ObservableProperty]
+    private bool _isInstalling;
+
+    [ObservableProperty]
+    private double _installProgress;
+
+    [ObservableProperty]
+    private string _updateStatusText = "尚未检查";
+
+    private FlmRelease? _pendingRelease;
+
+    // ---------------------------------------------------------------- preferences
+
+    [ObservableProperty]
+    private bool _useModelScope;
+
+    [ObservableProperty]
+    private bool _verifyTls = true;
+
+    [ObservableProperty]
+    private bool _verifyHashes = true;
+
+    [ObservableProperty]
+    private bool _isDarkTheme;
+
+    [ObservableProperty]
+    private bool _minimizeToTray = true;
+
+    [ObservableProperty]
+    private bool _stopServerOnExit = true;
+
+    [ObservableProperty]
+    private bool _logContent;
+
+    // ---------------------------------------------------------------- commands
+
+    [RelayCommand]
+    private async Task CheckForUpdatesAsync()
+    {
+        IsCheckingUpdate = true;
+        UpdateStatusText = "检查中…";
+
+        try
+        {
+            var check = await _updates.CheckAsync().ConfigureAwait(true);
+
+            if (check.Error is not null)
+            {
+                UpdateStatusText = check.Error;
+                _notifications.Warning("检查更新失败", check.Error);
+                return;
+            }
+
+            InstalledVersion = check.InstalledVersion is { } v ? $"v{v}" : "未检测到";
+            HasUpdate = check.UpdateAvailable;
+            _pendingRelease = check.Latest;
+
+            if (check.UpdateAvailable && check.Latest is { } release)
+            {
+                LatestVersion = $"v{release.Version}";
+                ReleaseNotes = release.Notes;
+                UpdateStatusText = $"发现新版本 v{release.Version}";
+                _notifications.Warning($"发现新版本 v{release.Version}", $"当前 v{check.InstalledVersion}");
+            }
+            else
+            {
+                LatestVersion = check.InstalledVersion is { } current ? $"v{current}" : null;
+                UpdateStatusText = "已是最新版本";
+                _notifications.Success("已是最新版本", $"v{check.InstalledVersion}");
+            }
+        }
+        finally
+        {
+            IsCheckingUpdate = false;
+        }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanInstall))]
+    private async Task InstallUpdateAsync()
+    {
+        if (_pendingRelease is null)
+        {
+            return;
+        }
+
+        IsInstalling = true;
+        InstallProgress = 0;
+
+        try
+        {
+            var progress = new Progress<double>(p => InstallProgress = p);
+            var result = await _updates.InstallAsync(_pendingRelease, progress).ConfigureAwait(true);
+
+            if (result.Success)
+            {
+                _notifications.Success("FLM Core 已更新", result.Message);
+                UpdateStatusText = result.Message;
+                HasUpdate = false;
+            }
+            else
+            {
+                _notifications.Error("更新失败", result.Message);
+                UpdateStatusText = result.Message;
+            }
+        }
+        finally
+        {
+            IsInstalling = false;
+            InstallUpdateCommand.NotifyCanExecuteChanged();
+        }
+    }
+
+    private bool CanInstall() => HasUpdate && !IsInstalling;
+
+    partial void OnHasUpdateChanged(bool value) => InstallUpdateCommand.NotifyCanExecuteChanged();
+
+    [RelayCommand]
+    private async Task RunDiagnosticsAsync()
+    {
+        var result = await _cli.RunAsync(["validate", "--json"], TimeSpan.FromSeconds(60)).ConfigureAwait(true);
+
+        if (result.Succeeded)
+        {
+            _notifications.Success("硬件自检通过", "NPU 驱动与内存锁定正常");
+            _logger.LogInformation("Diagnostics: {Output}", result.StandardOutput);
+        }
+        else
+        {
+            _notifications.Error("硬件自检失败", result.StandardError);
+        }
+    }
+
+    [RelayCommand]
+    private void ToggleTheme() => _theme.Toggle();
+
+    [RelayCommand]
+    private void ExportDiagnostics()
+    {
+        var dialog = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = "导出诊断包",
+            FileName = $"flm-console-diagnostics-{DateTime.Now:yyyyMMdd-HHmm}.txt",
+            Filter = "文本文件|*.txt",
+        };
+
+        if (dialog.ShowDialog() != true)
+        {
+            return;
+        }
+
+        try
+        {
+            var report = string.Join(Environment.NewLine,
+                $"FLM Console 诊断报告 {DateTime.Now:yyyy-MM-dd HH:mm:ss}",
+                $"操作系统: {Environment.OSVersion}",
+                $".NET: {Environment.Version}",
+                $"FLM 版本: {InstalledVersion}",
+                $"FLM_MODEL_PATH: {Environment.GetEnvironmentVariable("FLM_MODEL_PATH") ?? "(未设置)"}",
+                $"FLM_SERVE_PORT: {Environment.GetEnvironmentVariable("FLM_SERVE_PORT") ?? "(未设置)"}");
+
+            System.IO.File.WriteAllText(dialog.FileName, report);
+            _notifications.Success("诊断包已导出", dialog.FileName);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _notifications.Error("导出失败", ex.Message);
+        }
+    }
+
+    // ---------------------------------------------------------------- lifecycle
+
+    protected override async Task OnFirstActivateAsync(CancellationToken cancellationToken)
+    {
+        IsDarkTheme = _theme.Current == AppTheme.Dark;
+
+        var version = await _updates.GetInstalledVersionAsync(cancellationToken).ConfigureAwait(true);
+        InstalledVersion = version is null ? "未检测到" : $"v{version}";
+        UpdateStatusText = "尚未检查";
+    }
+}

@@ -1,13 +1,166 @@
-﻿using System.Configuration;
-using System.Data;
+using System.IO;
+using System.Net.Http;
 using System.Windows;
+using FlmConsole.App.Services;
+using FlmConsole.App.Theme;
+using FlmConsole.App.ViewModels;
+using FlmConsole.App.ViewModels.Pages;
+using FlmConsole.Core.Catalog;
+using FlmConsole.Core.Cli;
+using FlmConsole.Core.Hosting;
+using FlmConsole.Core.Http;
+using FlmConsole.Core.Server;
+using FlmConsole.Core.Update;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace FlmConsole.App;
 
-/// <summary>
-/// Interaction logic for App.xaml
-/// </summary>
 public partial class App : Application
 {
-}
+    private ServiceProvider? _services;
 
+    protected override async void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+
+        var services = new ServiceCollection();
+        ConfigureServices(services);
+        _services = services.BuildServiceProvider();
+
+        // The palette must be in place before any window renders.
+        var theme = _services.GetRequiredService<IThemeService>();
+        var settings = _services.GetRequiredService<IAppSettingsStore>().Load();
+        theme.Apply(settings.ThemeDark ? AppTheme.Dark : AppTheme.Light);
+
+        // Headless mode: render the pages to PNG and exit without ever showing a
+        // window. Used for layout verification without disturbing the desktop.
+        if (e.Args.Length > 0 && e.Args[0] == "--render-snapshots")
+        {
+            var outputDirectory = e.Args.Length > 1
+                ? e.Args[1]
+                : Path.Combine(Path.GetTempPath(), "flm-snapshots");
+            await RenderSnapshotsAndExitAsync(outputDirectory).ConfigureAwait(true);
+            return;
+        }
+
+        var window = new MainWindow
+        {
+            DataContext = _services.GetRequiredService<MainViewModel>(),
+        };
+
+        // Load after the window is visible so slow I/O never delays first paint.
+        window.Loaded += async (_, _) =>
+        {
+            if (window.DataContext is MainViewModel vm)
+            {
+                await vm.InitializeAsync().ConfigureAwait(true);
+            }
+        };
+
+        MainWindow = window;
+        window.Show();
+    }
+
+    /// <summary>
+    /// Initialises the view models and writes page snapshots, then shuts down.
+    /// Never creates or shows a window.
+    /// </summary>
+    private async Task RenderSnapshotsAndExitAsync(string outputDirectory)
+    {
+        try
+        {
+            var viewModel = _services!.GetRequiredService<MainViewModel>();
+            await viewModel.InitializeAsync().ConfigureAwait(true);
+
+            var files = await Rendering.SnapshotRenderer.RenderAllAsync(viewModel, outputDirectory).ConfigureAwait(true);
+            foreach (var file in files)
+            {
+                Console.WriteLine(file);
+            }
+
+            Console.WriteLine($"RENDERED {files.Count} -> {outputDirectory}");
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine(ex);
+            Shutdown(1);
+            return;
+        }
+
+        Shutdown(0);
+    }
+
+    private static void ConfigureServices(IServiceCollection services)
+    {
+        services.AddLogging(builder =>
+        {
+            builder.AddDebug();
+            builder.SetMinimumLevel(LogLevel.Information);
+        });
+
+        // ---- infrastructure ----
+
+        services.AddSingleton<IThemeService, ThemeService>();
+        services.AddSingleton<INotificationService, NotificationService>();
+        services.AddSingleton<IAppSettingsStore, AppSettingsStore>();
+
+        services.AddSingleton<IFlmLocator, FlmLocator>();
+        services.AddSingleton<IFlmCli, FlmCli>();
+
+        services.AddSingleton<IModelPathService, ModelPathService>();
+        services.AddSingleton<IModelDownloadService, ModelDownloadService>();
+        services.AddSingleton<IUpdateService>(sp => new UpdateService(
+            sp.GetRequiredService<IFlmCli>(),
+            CreateHttpClient(),
+            sp.GetRequiredService<ILogger<UpdateService>>()));
+
+        services.AddSingleton<IFlmServerClient>(_ => new FlmServerClient(CreateHttpClient()));
+        services.AddSingleton<IFlmServerHost, FlmServerHost>();
+
+        // ---- pages ----
+
+        services.AddSingleton<OverviewViewModel>();
+        services.AddSingleton<ModelsViewModel>();
+        services.AddSingleton<TranscriptionViewModel>();
+        services.AddSingleton<ChatViewModel>();
+        services.AddSingleton<ServerViewModel>();
+        services.AddSingleton<StorageViewModel>();
+        services.AddSingleton<SettingsViewModel>();
+
+        services.AddSingleton<MainViewModel>();
+    }
+
+    /// <summary>
+    /// A long-timeout client: local inference on a large model can take minutes,
+    /// and streaming requests are bounded by their own cancellation token.
+    /// </summary>
+    private static HttpClient CreateHttpClient() => new()
+    {
+        BaseAddress = new Uri("http://127.0.0.1:52625"),
+        Timeout = TimeSpan.FromMinutes(10),
+        DefaultRequestHeaders =
+        {
+            { "User-Agent", "FlmConsole/0.1" },
+        },
+    };
+
+    protected override async void OnExit(ExitEventArgs e)
+    {
+        if (_services is not null)
+        {
+            // Stop the child process before the app exits; a server left running
+            // would keep the NPU busy for the next launch.
+            var main = _services.GetService<MainViewModel>();
+            if (main is not null)
+            {
+                await main.DisposeAsync().ConfigureAwait(false);
+            }
+
+            await _services.DisposeAsync().ConfigureAwait(false);
+            _services = null;
+        }
+
+        base.OnExit(e);
+    }
+}

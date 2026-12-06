@@ -1,0 +1,125 @@
+using System.IO;
+using CommunityToolkit.Mvvm.ComponentModel;
+
+namespace FlmConsole.App.Services;
+
+public enum ToastKind
+{
+    Info,
+    Success,
+    Warning,
+    Error,
+}
+
+public sealed record ToastMessage(string Title, string? Detail, ToastKind Kind);
+
+/// <summary>
+/// Surfaces short-lived, non-blocking notifications to the shell.
+/// </summary>
+public interface INotificationService
+{
+    event EventHandler<ToastMessage>? Raised;
+
+    void Info(string title, string? detail = null);
+
+    void Success(string title, string? detail = null);
+
+    void Warning(string title, string? detail = null);
+
+    void Error(string title, string? detail = null);
+}
+
+public sealed class NotificationService : INotificationService
+{
+    public event EventHandler<ToastMessage>? Raised;
+
+    public void Info(string title, string? detail = null) => Raise(title, detail, ToastKind.Info);
+
+    public void Success(string title, string? detail = null) => Raise(title, detail, ToastKind.Success);
+
+    public void Warning(string title, string? detail = null) => Raise(title, detail, ToastKind.Warning);
+
+    public void Error(string title, string? detail = null) => Raise(title, detail, ToastKind.Error);
+
+    private void Raise(string title, string? detail, ToastKind kind) =>
+        Raised?.Invoke(this, new ToastMessage(title, detail, kind));
+}
+
+/// <summary>
+/// Application preferences that outlive a window but live under the user's profile.
+/// </summary>
+public sealed partial class AppSettings : ObservableObject
+{
+    /// <summary>Remembered serve settings so the next launch can restore them.</summary>
+    public string? LastChatModel { get; set; }
+
+    public string? LastAsrModel { get; set; }
+
+    public int LastPort { get; set; } = 52625;
+
+    public string PowerMode { get; set; } = "performance";
+
+    public int ContextLength { get; set; } = 32768;
+
+    public bool AutoStartServer { get; set; }
+
+    public bool ThemeDark { get; set; }
+}
+
+public interface IAppSettingsStore
+{
+    AppSettings Load();
+
+    void Save(AppSettings settings);
+}
+
+/// <summary>
+/// Persists <see cref="AppSettings"/> as JSON under
+/// <c>%LOCALAPPDATA%\FlmConsole\settings.json</c>.
+/// </summary>
+public sealed class AppSettingsStore : IAppSettingsStore
+{
+    private static readonly string DirectoryPath = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "FlmConsole");
+
+    private static readonly string FilePath = Path.Combine(DirectoryPath, "settings.json");
+
+    private static readonly System.Text.Json.JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true,
+    };
+
+    public AppSettings Load()
+    {
+        try
+        {
+            if (!File.Exists(FilePath))
+            {
+                return new AppSettings();
+            }
+
+            var json = File.ReadAllText(FilePath);
+            return System.Text.Json.JsonSerializer.Deserialize<AppSettings>(json, JsonOptions) ?? new AppSettings();
+        }
+        catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException or UnauthorizedAccessException)
+        {
+            // A corrupt or unreadable settings file must not stop the app.
+            return new AppSettings();
+        }
+    }
+
+    public void Save(AppSettings settings)
+    {
+        try
+        {
+            Directory.CreateDirectory(DirectoryPath);
+            var json = System.Text.Json.JsonSerializer.Serialize(settings, JsonOptions);
+            File.WriteAllText(FilePath, json);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Saving preferences is best-effort.
+        }
+    }
+}

@@ -1,12 +1,434 @@
-﻿<Window x:Class="FlmConsole.App.MainWindow"
+<Window x:Class="FlmConsole.App.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        xmlns:local="clr-namespace:FlmConsole.App"
+        xmlns:vm="clr-namespace:FlmConsole.App.ViewModels"
+        xmlns:views="clr-namespace:FlmConsole.App.Views.Pages"
+        xmlns:pages="clr-namespace:FlmConsole.App.ViewModels.Pages"
+        xmlns:controls="clr-namespace:FlmConsole.App.Controls"
         mc:Ignorable="d"
-        Title="MainWindow" Height="450" Width="800">
-    <Grid>
+        Title="FLM Console"
+        Width="1240"
+        Height="820"
+        MinWidth="900"
+        MinHeight="600"
+        Background="{DynamicResource BgBrush}"
+        FontFamily="{StaticResource UiFont}"
+        FontSize="13.5"
+        TextOptions.TextFormattingMode="Display"
+        WindowStartupLocation="CenterScreen">
 
-    </Grid>
+    <Window.Resources>
+        <!-- Caption buttons: flat, hover-highlighted, no border. -->
+        <Style x:Key="CaptionButton" TargetType="Button">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Root" Background="{TemplateBinding Background}">
+                            <ContentPresenter x:Name="Content"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"
+                                              TextElement.Foreground="{TemplateBinding Foreground}" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Root" Property="Background" Value="{DynamicResource BgSubtleBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Root" Property="Background" Value="{DynamicResource BgMutedBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Close button turns destructive red on hover, as Windows does. -->
+        <Style x:Key="CaptionCloseButton" TargetType="Button" BasedOn="{StaticResource CaptionButton}">
+            <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Foreground" Value="White" />
+                    <Setter Property="Background" Value="#C42B1C" />
+                </Trigger>
+                <Trigger Property="IsPressed" Value="True">
+                    <Setter Property="Foreground" Value="White" />
+                    <Setter Property="Background" Value="#B0271A" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- Navigation rail item -->
+        <Style x:Key="NavButton" TargetType="Button">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Padding" Value="9,8" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Root"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="6"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Root" Property="Background" Value="{DynamicResource BgSubtleBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <!-- One continuous surface: no system caption, no inset chrome. -->
+    <Border x:Name="RootSurface"
+            Background="{DynamicResource BgBrush}"
+            BorderBrush="{DynamicResource BorderBrush}"
+            BorderThickness="1"
+            CornerRadius="8">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <!-- ============================================ caption -->
+            <Border Grid.Row="0"
+                    Height="38"
+                    Background="{DynamicResource BgPanelBrush}"
+                    BorderBrush="{DynamicResource BorderSoftBrush}"
+                    BorderThickness="0,0,0,1"
+                    CornerRadius="8,8,0,0"
+                    controls:ChromeHelper.IsDragArea="True">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                        <Border Width="18" Height="18" CornerRadius="5">
+                            <Border.Background>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                    <GradientStop Color="{DynamicResource AccentColor}" Offset="0" />
+                                    <GradientStop Color="{DynamicResource AccentStrongColor}" Offset="1" />
+                                </LinearGradientBrush>
+                            </Border.Background>
+                            <TextBlock Text="F"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center"
+                                       FontSize="10"
+                                       FontWeight="Bold"
+                                       Foreground="White" />
+                        </Border>
+                        <TextBlock Text="FLM Console"
+                                   Margin="8,0,0,0"
+                                   VerticalAlignment="Center"
+                                   FontSize="12"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextMutedBrush}" />
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Stretch">
+                        <Button x:Name="MinimizeButton"
+                                Width="44"
+                                Style="{StaticResource CaptionButton}"
+                                Click="OnMinimize"
+                                ToolTip="最小化">
+                            <Path Data="M 0 0 L 10 0"
+                                  Stroke="{DynamicResource TextMutedBrush}"
+                                  StrokeThickness="1"
+                                  VerticalAlignment="Center"
+                                  HorizontalAlignment="Center" />
+                        </Button>
+                        <Button x:Name="MaximizeButton"
+                                Width="44"
+                                Style="{StaticResource CaptionButton}"
+                                Click="OnToggleMaximize"
+                                ToolTip="最大化">
+                            <Rectangle Width="10" Height="10"
+                                       Stroke="{DynamicResource TextMutedBrush}"
+                                       StrokeThickness="1"
+                                       Fill="Transparent"
+                                       VerticalAlignment="Center"
+                                       HorizontalAlignment="Center" />
+                        </Button>
+                        <Button x:Name="CloseButton"
+                                Width="44"
+                                Style="{StaticResource CaptionCloseButton}"
+                                Click="OnClose"
+                                ToolTip="关闭">
+                            <Path Data="M 0 0 L 10 10 M 10 0 L 0 10"
+                                  Stroke="{DynamicResource TextMutedBrush}"
+                                  StrokeThickness="1.1"
+                                  VerticalAlignment="Center"
+                                  HorizontalAlignment="Center" />
+                        </Button>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <Grid Grid.Row="1">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="232" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+        <!-- ======================================================= rail -->
+
+        <Border Grid.Column="0"
+                Background="{DynamicResource BgPanelBrush}"
+                BorderBrush="{DynamicResource BorderBrush}"
+                BorderThickness="0,0,1,0">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <!-- nav items -->
+                <ScrollViewer Grid.Row="0"
+                              VerticalScrollBarVisibility="Auto"
+                              Style="{StaticResource SlimScrollViewer}">
+                    <ItemsControl ItemsSource="{Binding Navigation}" Margin="8,12,8,8">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate DataType="{x:Type vm:NavigationItem}">
+                                <Button Margin="0,0,0,2"
+                                        Command="{Binding DataContext.NavigateCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                        CommandParameter="{Binding}">
+                                    <Button.Style>
+                                        <Style TargetType="Button" BasedOn="{StaticResource NavButton}">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsActive}" Value="True">
+                                                    <Setter Property="Background" Value="{DynamicResource AccentTintBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Button.Style>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <TextBlock Grid.Column="0"
+                                                   Text="{Binding Icon}"
+                                                   FontFamily="Segoe MDL2 Assets"
+                                                   FontSize="15"
+                                                   VerticalAlignment="Center"
+                                                   Foreground="{DynamicResource TextMutedBrush}" />
+
+                                        <TextBlock Grid.Column="1"
+                                                   Text="{Binding Label}"
+                                                   Margin="10,0,0,0"
+                                                   VerticalAlignment="Center"
+                                                   FontSize="13"
+                                                   Foreground="{DynamicResource TextMutedBrush}" />
+
+                                        <Border Grid.Column="2"
+                                                Background="{DynamicResource BorderSoftBrush}"
+                                                CornerRadius="8"
+                                                Padding="6,1"
+                                                Visibility="{Binding Badge, Converter={StaticResource StringNotEmptyToVisibility}}">
+                                            <TextBlock Text="{Binding Badge}"
+                                                       FontSize="10"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource TextMutedBrush}" />
+                                        </Border>
+                                    </Grid>
+                                </Button>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+
+                <!-- footer -->
+                <StackPanel Grid.Row="1" Margin="8,0,8,12">
+                    <Border Background="{DynamicResource BgSubtleBrush}"
+                            BorderBrush="{DynamicResource BorderSoftBrush}"
+                            BorderThickness="1"
+                            CornerRadius="6"
+                            Padding="9,8">
+                        <StackPanel Orientation="Horizontal">
+                            <Ellipse Width="7" Height="7" VerticalAlignment="Center">
+                                <Ellipse.Style>
+                                    <Style TargetType="Ellipse">
+                                        <Setter Property="Fill" Value="{DynamicResource TextFaintBrush}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsServerRunning}" Value="True">
+                                                <Setter Property="Fill" Value="{DynamicResource GreenBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Ellipse.Style>
+                            </Ellipse>
+                            <StackPanel Margin="8,0,0,0">
+                                <TextBlock Text="{Binding ServerStatusText}"
+                                           FontSize="11.5"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextBrush}" />
+                                <TextBlock Text="NPU · Ryzen AI"
+                                           FontSize="10.5"
+                                           Foreground="{DynamicResource TextSoftBrush}" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- ======================================================= main -->
+
+        <Grid Grid.Column="1">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="60" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <!-- top bar -->
+            <Border Grid.Row="0"
+                    Background="{DynamicResource BgPanelBrush}"
+                    BorderBrush="{DynamicResource BorderBrush}"
+                    BorderThickness="0,0,0,1"
+                    Padding="22,0">
+                <Grid>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="{Binding PageTitle}" Style="{StaticResource H1Text}" />
+                        <TextBlock Text="{Binding PageSubtitle}"
+                                   FontSize="11.5"
+                                   Margin="0,1,0,0"
+                                   Foreground="{DynamicResource TextSoftBrush}" />
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal"
+                                HorizontalAlignment="Right"
+                                VerticalAlignment="Center">
+                        <Border Style="{StaticResource PillBorder}"
+                                Background="{DynamicResource BgSubtleBrush}"
+                                BorderBrush="{DynamicResource BorderBrush}"
+                                Margin="0,0,10,0"
+                                Visibility="{Binding IsNpuAvailable, Converter={StaticResource BoolToVisibility}}">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="NPU"
+                                           FontSize="10"
+                                           FontWeight="SemiBold"
+                                           VerticalAlignment="Center"
+                                           Foreground="{DynamicResource TextSoftBrush}" />
+                                <TextBlock Text="{Binding NpuPercent, StringFormat={}{0:0}%}"
+                                           FontSize="10.5"
+                                           FontWeight="SemiBold"
+                                           Margin="5,0,0,0"
+                                           VerticalAlignment="Center"
+                                           Foreground="{DynamicResource BlueBrush}" />
+                            </StackPanel>
+                        </Border>
+
+                        <Button Style="{StaticResource IconButton}"
+                                Command="{Binding ToggleThemeCommand}"
+                                ToolTip="切换主题">
+                            <TextBlock Text="&#xE706;"
+                                       FontFamily="Segoe MDL2 Assets"
+                                       FontSize="14"
+                                       Foreground="{DynamicResource TextMutedBrush}" />
+                        </Button>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- page host -->
+            <ContentControl Grid.Row="1" Content="{Binding CurrentPage}">
+            </ContentControl>
+
+            <!-- status bar -->
+            <Border Grid.Row="2"
+                    Background="{DynamicResource BgPanelBrush}"
+                    BorderBrush="{DynamicResource BorderSoftBrush}"
+                    BorderThickness="0,1,0,0"
+                    Padding="16,5">
+                <TextBlock Text="{Binding FooterText}"
+                           FontSize="10.5"
+                           Foreground="{DynamicResource TextFaintBrush}"
+                           TextTrimming="CharacterEllipsis" />
+            </Border>
+        </Grid>
+
+        <!-- ======================================================= toasts -->
+
+            <ItemsControl Grid.Column="1"
+                      ItemsSource="{Binding Toasts}"
+                      HorizontalAlignment="Right"
+                      VerticalAlignment="Bottom"
+                      Margin="0,0,18,18">
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <Border Background="{DynamicResource BgElevatedBrush}"
+                            BorderBrush="{DynamicResource BorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Padding="11,9"
+                            Margin="0,0,0,8"
+                            MinWidth="240"
+                            MaxWidth="360">
+                        <Border.Effect>
+                            <DropShadowEffect BlurRadius="16" ShadowDepth="3" Opacity="0.16" Color="#1C1B1A" />
+                        </Border.Effect>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <Ellipse Grid.Column="0"
+                                     Width="7" Height="7"
+                                     VerticalAlignment="Top"
+                                     Margin="0,5,0,0"
+                                     Fill="{Binding Kind, Converter={StaticResource ToastKindToBrush}}" />
+
+                            <StackPanel Grid.Column="1" Margin="9,0,6,0">
+                                <TextBlock Text="{Binding Title}"
+                                           FontSize="12.5"
+                                           FontWeight="SemiBold"
+                                           TextWrapping="Wrap"
+                                           Foreground="{DynamicResource TextStrongBrush}" />
+                                <TextBlock Text="{Binding Detail}"
+                                           FontSize="11.5"
+                                           Margin="0,2,0,0"
+                                           TextWrapping="Wrap"
+                                           Foreground="{DynamicResource TextMutedBrush}"
+                                           Visibility="{Binding Detail, Converter={StaticResource StringNotEmptyToVisibility}}" />
+                            </StackPanel>
+
+                            <Button Grid.Column="2"
+                                    Style="{StaticResource SmallIconButton}"
+                                    Command="{Binding DataContext.DismissToastCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                    CommandParameter="{Binding}"
+                                    VerticalAlignment="Top">
+                                <TextBlock Text="&#xE711;"
+                                           FontFamily="Segoe MDL2 Assets"
+                                           FontSize="10"
+                                           Foreground="{DynamicResource TextFaintBrush}" />
+                            </Button>
+                        </Grid>
+                    </Border>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+            </Grid>
+        </Grid>
+    </Border>
 </Window>

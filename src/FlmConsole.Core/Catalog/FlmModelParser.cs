@@ -53,7 +53,7 @@ public static class FlmModelParser
         foreach (var entry in dto.Models)
         {
             var model = Map(entry);
-            if (model is not null)
+            if (model is not null && !IsPlaceholder(model))
             {
                 models.Add(model);
             }
@@ -61,6 +61,13 @@ public static class FlmModelParser
 
         return models;
     }
+
+    /// <summary>
+    /// <c>model-faker</c> is FLM's internal placeholder for "no model selected".
+    /// It is not a downloadable package, so it never belongs in a listing.
+    /// </summary>
+    private static bool IsPlaceholder(FlmModel model) =>
+        model.Tag.Equals("model-faker", StringComparison.OrdinalIgnoreCase);
 
     private static FlmModel? Map(ModelDto dto)
     {
