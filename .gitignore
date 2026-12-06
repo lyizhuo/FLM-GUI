@@ -1,0 +1,55 @@
+# ---- .NET / Visual Studio ----
+[Bb]in/
+[Oo]bj/
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+*.dbmdl
+*.jfm
+*.pfx
+*.publishsettings
+publish/
+artifacts/
+BenchmarkDotNet.Artifacts/
+
+# ---- build output ----
+*.exe
+*.dll
+*.pdb
+*.cache
+*.ilk
+*.exp
+*.lib
+*.obj
+
+# ---- ReSharper / Rider ----
+_ReSharper*/
+*.[Rr]e[Ss]harper
+*.DotSettings.user
+.idea/
+
+# ---- test / coverage ----
+[Tt]est[Rr]esult*/
+coverage/
+*.coverage
+*.coveragexml
+coverage*.json
+coverage*.xml
+
+# ---- OS noise ----
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+.DS_Store
+
+# ---- node (prototype tooling only) ----
+node_modules/
+npm-debug.log*
+
+# ---- local / scratch ----
+*.log
+scratch/
+tmp/

@@ -1,0 +1,1173 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FLM Console — 交互原型</title>
+<link rel="stylesheet" href="app.css">
+<style>
+  /* prototype-only annotations */
+  .proto-note {
+    font-size: 10.5px;
+    color: var(--text-faint);
+    border-left: 2px solid var(--accent-soft);
+    padding-left: 7px;
+    margin-top: 10px;
+    line-height: 1.5;
+  }
+  .proto-bar {
+    position: fixed; bottom: 0; left: 0; right: 0;
+    background: color-mix(in srgb, var(--bg-panel) 92%, transparent);
+    border-top: 1px solid var(--border);
+    padding: 5px 14px;
+    font-size: 10.5px; color: var(--text-soft);
+    display: flex; gap: 14px; align-items: center;
+    z-index: 50;
+    backdrop-filter: blur(10px);
+  }
+  .proto-bar b { color: var(--text-muted); font-weight: 600; }
+  .proto-bar .dotsep { width: 3px; height: 3px; border-radius: 50%; background: var(--border-strong); }
+  .viewport { padding-bottom: 56px; }
+</style>
+</head>
+<body>
+
+<div class="app" id="app">
+
+  <!-- ================= SIDEBAR ================= -->
+  <aside class="rail">
+    <div class="rail__brand">
+      <div class="rail__mark">FLM</div>
+      <div class="rail__wordmark">
+        <b>FLM Console</b>
+        <span>Ryzen AI · NPU</span>
+      </div>
+    </div>
+
+    <nav class="rail__nav">
+      <div class="rail__label">工作区</div>
+
+      <button class="nav-item is-active" data-view="overview">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>
+        <span class="nav-item__text">总览</span>
+      </button>
+
+      <button class="nav-item" data-view="models">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5l8 4.2v10.6l-8 4.2-8-4.2V6.7z"/><path d="M12 12l8-4.3M12 12v9.5M12 12L4 7.7"/></svg>
+        <span class="nav-item__text">模型库</span>
+        <span class="nav-item__badge" id="nav-model-count">24</span>
+      </button>
+
+      <button class="nav-item" data-view="asr">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v10"/><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0013 0M12 17.5V21M8.5 21h7"/></svg>
+        <span class="nav-item__text">语音转写</span>
+      </button>
+
+      <button class="nav-item" data-view="chat">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 11.5a8 8 0 01-8 8H7l-4 3v-5.4a8 8 0 1117.5-5.6z"/></svg>
+        <span class="nav-item__text">对话</span>
+      </button>
+
+      <div class="rail__label">运行时</div>
+
+      <button class="nav-item" data-view="server">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3.5" width="18" height="7" rx="2"/><rect x="3" y="13.5" width="18" height="7" rx="2"/><path d="M6.5 7h.01M6.5 17h.01"/></svg>
+        <span class="nav-item__text">服务与 API</span>
+        <span class="nav-item__badge" id="nav-server-state" style="background:var(--green-bg);color:var(--green)">ON</span>
+      </button>
+
+      <button class="nav-item" data-view="storage">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5A2.5 2.5 0 015.5 5h4l2 2.5h7A2.5 2.5 0 0121 10v7.5a2.5 2.5 0 01-2.5 2.5h-13A2.5 2.5 0 013 17.5z"/></svg>
+        <span class="nav-item__text">存储与路径</span>
+      </button>
+
+      <button class="nav-item" data-view="settings">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.6 1.6 0 00.33 1.77l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.6 1.6 0 00-1.77-.33 1.6 1.6 0 00-1 1.47V21a2 2 0 01-4 0v-.1a1.6 1.6 0 00-1-1.47 1.6 1.6 0 00-1.77.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.6 1.6 0 004.6 15a1.6 1.6 0 00-1.47-1H3a2 2 0 010-4h.1A1.6 1.6 0 004.6 8.5a1.6 1.6 0 00-.33-1.77l-.06-.06a2 2 0 012.83-2.83l.06.06A1.6 1.6 0 009 4.23a1.6 1.6 0 001-1.47V2.6a2 2 0 014 0v.16a1.6 1.6 0 001 1.47 1.6 1.6 0 001.77-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.6 1.6 0 0019.4 8.5a1.6 1.6 0 001.47 1H21a2 2 0 010 4h-.1a1.6 1.6 0 00-1.5 1z"/></svg>
+        <span class="nav-item__text">设置</span>
+      </button>
+    </nav>
+
+    <div class="rail__foot">
+      <div class="hw-chip" title="检测到 Ryzen AI 硬件栈">
+        <span class="hw-chip__dot"></span>
+        <div class="hw-chip__body">
+          <b id="hw-name">Strix Halo</b>
+          <span>aie2p · NPU 可用</span>
+        </div>
+      </div>
+      <button class="rail__collapse" id="collapseBtn">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg>
+        <span>收起</span>
+      </button>
+    </div>
+  </aside>
+
+  <!-- ================= MAIN ================= -->
+  <div class="main">
+    <header class="topbar">
+      <div class="topbar__titles">
+        <h1 id="viewTitle">总览</h1>
+        <p id="viewSub">FastFlowLM 运行时、模型与服务的集中控制台</p>
+      </div>
+      <div class="topbar__actions">
+        <button class="btn btn--icon" id="themeBtn" title="切换主题" aria-label="切换主题">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M20 14.5A8.5 8.5 0 019.5 4a8.5 8.5 0 1010.5 10.5z"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="viewport" id="viewport">
+
+      <!-- ============================================================ OVERVIEW -->
+      <section class="view is-active" id="view-overview">
+        <div class="view-stack">
+
+          <div class="grid grid--4" id="statRow">
+            <div class="card stat">
+              <div class="stat__label">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><rect x="3" y="3.5" width="18" height="7" rx="2"/><rect x="3" y="13.5" width="18" height="7" rx="2"/></svg>
+                本机已装模型
+              </div>
+              <div class="stat__value" id="statInstalled">5<small>/ 24</small></div>
+              <div class="meter meter--green"><i style="width:21%"></i></div>
+              <div class="stat__foot">占用 623 MB · 目录 <span class="mono">~/.flm/models</span></div>
+            </div>
+
+            <div class="card stat">
+              <div class="stat__label">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M12 2.5l8 4.2v10.6l-8 4.2-8-4.2V6.7z"/><path d="M12 12l8-4.3M12 12v9.5M12 12L4 7.7"/></svg>
+                当前服务模式
+              </div>
+              <div class="stat__value" id="statServer">运行中</div>
+              <div class="row" style="gap:6px">
+                <span class="pill pill--green pill--live"><span class="pill__dot"></span>健康</span>
+                <span class="tag mono">127.0.0.1:52625</span>
+              </div>
+              <div class="stat__foot">已加载 <span class="mono">qwen3.5:4b</span> + <span class="mono">whisper-v3:turbo</span></div>
+            </div>
+
+            <div class="card stat">
+              <div class="stat__label">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M12 3v10"/><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0013 0"/></svg>
+                NPU 负载
+              </div>
+              <div class="stat__value" id="statNpu">18<small>%</small></div>
+              <div class="meter meter--blue"><i id="npuMeter" style="width:18%"></i></div>
+              <div class="stat__foot">解码 61.4 tok/s · 队列 0</div>
+            </div>
+
+            <div class="card stat">
+              <div class="stat__label">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>
+                FLM Core
+              </div>
+              <div class="stat__value">v1.0.14</div>
+              <div class="row" style="gap:6px">
+                <span class="pill pill--amber" id="verPill"><span class="pill__dot"></span>有新版 v1.0.15</span>
+              </div>
+              <div class="stat__foot">安装于 <span class="mono">C:\Program Files\flm</span></div>
+            </div>
+          </div>
+
+          <div class="grid grid--main-aside">
+            <div class="view-stack">
+              <div class="card">
+                <div class="card__head">
+                  <div>
+                    <h2>已加载到 NPU</h2>
+                    <p>每个类型同一时刻只能驻留一个模型</p>
+                  </div>
+                  <div class="spacer"></div>
+                  <button class="btn btn--sm" data-goto="server">管理服务</button>
+                </div>
+                <div class="card__body card__body--tight">
+                  <div class="list" id="loadedList"></div>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card__head">
+                  <div>
+                    <h2>最近活动</h2>
+                    <p>来自运行日志</p>
+                  </div>
+                  <div class="spacer"></div>
+                  <span class="pill pill--neutral">本地</span>
+                </div>
+                <div class="card__body">
+                  <div class="log" id="overviewLog" style="height:150px"></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="view-stack">
+              <div class="card">
+                <div class="card__head"><h2>环境</h2></div>
+                <div class="card__body">
+                  <div class="kv">
+                    <div class="kv__row"><span class="kv__k">平台</span><span class="kv__v">Windows 11 · aie2p</span></div>
+                    <div class="kv__row"><span class="kv__k">NPU 驱动</span><span class="kv__v">32.0.203.311 <span class="pill pill--green" style="height:17px">OK</span></span></div>
+                    <div class="kv__row"><span class="kv__k">FLM_MODEL_PATH</span><span class="kv__v mono">未设置（默认）</span></div>
+                    <div class="kv__row"><span class="kv__k">默认端口</span><span class="kv__v mono">52625</span></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================================================ MODELS -->
+      <section class="view" id="view-models">
+        <div class="view-stack">
+
+          <div class="card">
+            <div class="card__body" style="padding:12px 14px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+
+              <div class="segmented" id="modelFilter">
+                <button class="is-on" data-filter="all">全部 <span class="chip__count" id="cntAll">24</span></button>
+                <button data-filter="installed">已安装 <span class="chip__count" id="cntInstalled">5</span></button>
+                <button data-filter="not-installed">未安装 <span class="chip__count" id="cntNotInstalled">19</span></button>
+                <button data-filter="outdated">可更新 <span class="chip__count" id="cntOutdated">1</span></button>
+              </div>
+
+              <div style="width:1px;height:20px;background:var(--border)"></div>
+
+              <div class="segmented" id="groupBy">
+                <button class="is-on" data-group="type">按功能</button>
+                <button data-group="lab">按厂商</button>
+              </div>
+
+              <div class="spacer"></div>
+
+              <div class="search" style="width:180px">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+                <input class="input" id="modelSearch" placeholder="筛选模型标签…">
+              </div>
+              <button class="btn btn--icon" id="refreshCatalogBtn" title="刷新目录" aria-label="刷新目录">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 11-2.6-6.4"/><path d="M21 4v5h-5"/></svg>
+              </button>
+            </div>
+
+            <!-- type chips: shown in "按功能" grouping -->
+            <div class="card__body" id="typeChipRow" style="padding:0 14px 12px;display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+              <button class="chip is-on" data-type="all">全部类型</button>
+              <button class="chip" data-type="llm">LLM</button>
+              <button class="chip" data-type="vlm">视觉 VLM</button>
+              <button class="chip" data-type="asr">语音 ASR</button>
+              <button class="chip" data-type="embed">向量</button>
+              <button class="chip" data-type="decision">决策</button>
+            </div>
+
+            <!-- lab chips: shown in "按厂商" grouping -->
+            <div class="card__body" id="labChipRow" style="padding:0 14px 12px;display:none;align-items:center;gap:6px;flex-wrap:wrap"></div>
+          </div>
+
+          <!-- active downloads -->
+          <div class="card" id="downloadPanel" style="display:none">
+            <div class="card__head">
+              <div>
+                <h2>下载队列</h2>
+                <p>由 <span class="mono">flm pull</span> 子进程执行，进度来自 stdout</p>
+              </div>
+              <div class="spacer"></div>
+              <span class="pill pill--blue pill--live"><span class="pill__dot"></span><span id="dlCount">1</span> 进行中</span>
+            </div>
+            <div class="card__body stack" id="downloadList"></div>
+          </div>
+
+          <div style="display:flex;align-items:center;gap:10px">
+            <span class="eyebrow" id="resultCount">24 个模型</span>
+            <div class="spacer"></div>
+            <span class="hint">点击卡片查看详情</span>
+          </div>
+
+          <div class="model-grid" id="modelGrid"></div>
+        </div>
+      </section>
+
+      <!-- ============================================================ ASR -->
+      <section class="view" id="view-asr">
+        <div class="view-stack">
+
+          <div class="callout callout--info">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M11 12h1v4h1"/></svg>
+            <div>
+              走 <span class="mono">POST /v1/audio/transcriptions</span>（OpenAI 兼容）。<b>流式需要 R2T2 模型</b>（<span class="mono">r2t2:1.7b</span>，带 <span class="mono">stream=true</span> + <span class="mono">chunk_size_ms</span>）；
+              Whisper 只支持整文件转写。两者都要求先启动服务模式。
+            </div>
+          </div>
+
+          <div class="grid grid--main-aside">
+            <div class="card">
+              <div class="card__head">
+                <div>
+                  <h2>音频转写</h2>
+                  <p>上传文件或直接录音，结果可导出</p>
+                </div>
+                <div class="spacer"></div>
+                <select class="select" id="asrModelSelect" style="width:180px;height:28px;font-size:12px"></select>
+              </div>
+
+              <div class="card__body stack">
+
+                <div class="dropzone" id="dropzone">
+                  <div class="dropzone__icon">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5"/><path d="M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
+                  </div>
+                  <div style="font-size:13px;font-weight:550;color:var(--text-strong)">拖入音频文件，或点击选择</div>
+                  <div class="hint" style="margin-top:3px">wav · mp3 · flac · ogg · m4a（任意采样率 / 声道）</div>
+                </div>
+
+                <!-- file loaded state -->
+                <div id="audioFileRow" style="display:none">
+                  <div class="card" style="box-shadow:none;background:var(--bg-subtle)">
+                    <div class="card__body" style="padding:11px 13px">
+                      <div class="row" style="gap:10px">
+                        <div class="type-badge type-badge--asr" style="width:32px;height:32px">
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg>
+                        </div>
+                        <div class="list-row__main">
+                          <div class="list-row__title" id="audioName">meeting-2026-05-12.mp3</div>
+                          <div class="list-row__sub"><span id="audioMeta">5:42 · 44.1 kHz 单声道 · 5.2 MB</span></div>
+                        </div>
+                        <button class="btn btn--sm btn--ghost" id="clearAudioBtn">移除</button>
+                      </div>
+                      <div class="waveform" id="waveform" style="margin-top:8px"></div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="split-2">
+                  <div class="field">
+                    <label>语言</label>
+                    <select class="select" id="asrLang">
+                      <option value="">自动检测</option>
+                      <option>Chinese</option>
+                      <option>English</option>
+                      <option>Japanese</option>
+                      <option>Korean</option>
+                      <option>French</option>
+                      <option>German</option>
+                      <option>Spanish</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label>输出格式</label>
+                    <select class="select" id="asrFormat">
+                      <option value="json">JSON</option>
+                      <option value="text">纯文本</option>
+                      <option value="verbose_json">verbose_json（含分段）</option>
+                      <option value="srt">SRT 字幕</option>
+                      <option value="vtt">VTT 字幕</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div class="field">
+                  <label>上下文 / 热词 <span style="font-weight:400;color:var(--text-faint)">（可选）</span></label>
+                  <input class="input" id="asrPrompt" placeholder="人名、术语、主题，帮助提升准确率">
+                </div>
+
+                <label class="switch" id="streamToggleWrap">
+                  <input type="checkbox" id="streamToggle" checked>
+                  <span class="switch__track"></span>
+                  <span class="switch__label">流式输出（边转边显示）</span>
+                </label>
+                <div class="field" id="chunkField">
+                  <label>分块大小 <span class="mono" id="chunkVal">1000 ms</span></label>
+                  <input type="range" id="chunkRange" min="80" max="2000" step="20" value="1000" style="width:100%;accent-color:var(--accent)">
+                  <div class="field__hint">80–2000 ms。160 ms 以上即可跟上实时语速。</div>
+                </div>
+
+                <div class="row" style="gap:8px;padding-top:2px">
+                  <button class="btn btn--primary btn--lg" id="transcribeBtn">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 4l14 8-14 8z"/></svg>
+                    开始转写
+                  </button>
+                  <button class="btn btn--lg" id="micBtn">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5" fill="currentColor"/></svg>
+                    录音
+                  </button>
+                  <div class="spacer"></div>
+                  <span class="hint" id="asrStatus">就绪</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="card" style="display:flex;flex-direction:column;min-height:420px">
+              <div class="card__head">
+                <div>
+                  <h2>转写结果</h2>
+                  <p id="transcriptMeta">尚未开始</p>
+                </div>
+                <div class="spacer"></div>
+                <button class="btn btn--sm btn--icon" id="copyTranscriptBtn" title="复制">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a1 1 0 011-1h10"/></svg>
+                </button>
+                <button class="btn btn--sm btn--icon" data-export title="导出">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3m0 0L8 7m4-4l4 4"/><path d="M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
+                </button>
+              </div>
+              <div class="card__body" style="flex:1;overflow-y:auto">
+                <div class="transcript" id="transcriptBox">
+                  <span style="color:var(--text-faint)">转写文本会显示在这里。选择 R2T2 并开启流式时，文字会逐步追加（只增不改）。</span>
+                </div>
+              </div>
+              <div class="card__foot">
+                <span class="hint" id="asrPerf">—</span>
+                <div class="spacer"></div>
+                <button class="btn btn--sm" id="sendToChatBtn" disabled>
+                  发送到对话
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14m0 0l-6-6m6 6l-6 6"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card__head">
+              <div>
+                <h2>转写历史</h2>
+                <p>保存在本地，可检索</p>
+              </div>
+              <div class="spacer"></div>
+              <button class="btn btn--sm btn--ghost">清空</button>
+            </div>
+            <div class="card__body card__body--tight">
+              <table class="table">
+                <thead>
+                  <tr><th>文件</th><th>模型</th><th>语言</th><th class="num">时长</th><th class="num">用时</th><th>时间</th><th></th></tr>
+                </thead>
+                <tbody id="histBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================================================ CHAT -->
+      <section class="view" id="view-chat">
+        <div class="view-stack">
+          <div class="card" style="overflow:hidden;display:flex;flex-direction:column">
+            <div class="card__head">
+              <select class="select" id="chatModel" style="width:200px;height:30px;font-size:12.5px"></select>
+              <span class="pill pill--green pill--live"><span class="pill__dot"></span>已加载</span>
+              <div class="spacer"></div>
+              <label class="switch" style="font-size:12px">
+                <input type="checkbox" id="thinkToggle" checked>
+                <span class="switch__track"></span>
+                <span class="switch__label">思考模式</span>
+              </label>
+              <div style="position:relative">
+                <button class="btn btn--sm" id="paramsBtn" aria-expanded="false" aria-haspopup="dialog">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>
+                  采样参数
+                  <span id="paramsBadge" class="tag" style="margin-left:2px">默认</span>
+                </button>
+
+                <div class="popover" id="paramsPopover" role="dialog" aria-label="采样参数" aria-hidden="true">
+                  <div class="popover__head">
+                    <b>采样参数</b>
+                    <button class="btn btn--icon btn--sm btn--ghost" id="paramsClose" aria-label="关闭">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+                    </button>
+                  </div>
+
+                  <div class="popover__body">
+                    <div class="field">
+                      <div class="row" style="justify-content:space-between">
+                        <label for="pTemp">temperature</label>
+                        <span class="mono" id="vTemp">0.70</span>
+                      </div>
+                      <input type="range" id="pTemp" min="0" max="2" step="0.05" value="0.7" style="accent-color:var(--accent)">
+                      <div class="field__hint">0–2。越低越确定，0 为贪心解码</div>
+                    </div>
+
+                    <div class="field">
+                      <div class="row" style="justify-content:space-between">
+                        <label for="pTopP">top_p</label>
+                        <span class="mono" id="vTopP">0.95</span>
+                      </div>
+                      <input type="range" id="pTopP" min="0" max="1" step="0.01" value="0.95" style="accent-color:var(--accent)">
+                      <div class="field__hint">0–1。核采样阈值</div>
+                    </div>
+
+                    <div class="field">
+                      <div class="row" style="justify-content:space-between">
+                        <label for="pTopK">top_k</label>
+                        <span class="mono" id="vTopK">40</span>
+                      </div>
+                      <input type="range" id="pTopK" min="0" max="100" step="1" value="40" style="accent-color:var(--accent)">
+                      <div class="field__hint">FLM 扩展。0 = 关闭，1 = 贪心</div>
+                    </div>
+
+                    <div class="field">
+                      <label for="pMaxTok">max_tokens</label>
+                      <input class="input input--mono" id="pMaxTok" type="number" min="1" max="32768" value="4096">
+                      <div class="field__hint">不填则服务端默认 4096</div>
+                    </div>
+
+                    <div class="split-2">
+                      <div class="field">
+                        <label for="pPres">presence_penalty</label>
+                        <input class="input input--mono" id="pPres" type="number" min="-2" max="2" step="0.1" value="0">
+                      </div>
+                      <div class="field">
+                        <label for="pFreq">frequency_penalty</label>
+                        <input class="input input--mono" id="pFreq" type="number" min="-2" max="2" step="0.1" value="0">
+                      </div>
+                    </div>
+
+                    <div class="split-2">
+                      <div class="field">
+                        <label for="pRep">repetition_penalty</label>
+                        <input class="input input--mono" id="pRep" type="number" min="0.01" max="2" step="0.01" value="1">
+                      </div>
+                      <div class="field">
+                        <label for="pSeed">seed</label>
+                        <input class="input input--mono" id="pSeed" type="number" placeholder="随机">
+                      </div>
+                    </div>
+
+                    <div class="divider"></div>
+
+                    <div class="field">
+                      <label for="pEffort">reasoning_effort</label>
+                      <select class="select" id="pEffort">
+                        <option value="">模型默认</option>
+                        <option value="none">none（关闭思考）</option>
+                        <option value="low">low</option>
+                        <option value="medium">medium</option>
+                        <option value="high">high</option>
+                      </select>
+                      <div class="field__hint">仅对支持思考的模型有效；gpt-oss 不接受 none</div>
+                    </div>
+
+                    <div class="callout" style="font-size:11px;padding:8px 10px">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M11 12h1v4h1"/></svg>
+                      <div><span class="mono">stop</span> 与 <span class="mono">logit_bias</span> 会被 FLM 忽略，故未提供。</div>
+                    </div>
+                  </div>
+
+                  <div class="popover__foot">
+                    <button class="btn btn--sm" id="paramsReset">恢复默认</button>
+                    <div class="spacer"></div>
+                    <button class="btn btn--sm btn--primary" id="paramsApply">应用</button>
+                  </div>
+                </div>
+              </div>
+              <button class="btn btn--sm btn--ghost" id="clearChatBtn">清空</button>
+            </div>
+
+            <div class="chat-scroll" id="chatScroll"></div>
+
+            <div class="composer">
+              <div class="row" style="gap:6px">
+                <button class="btn btn--sm btn--ghost" id="attachBtn">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12l-8 8a5 5 0 01-7-7l8-8a3.5 3.5 0 015 5l-8 8a2 2 0 01-3-3l7-7"/></svg>
+                  附件
+                </button>
+                <span class="hint" id="chatHint">支持文本 · 图片（VLM）· 音频（带 audio 的模型）</span>
+                <div class="spacer"></div>
+                <span class="hint mono" id="chatUsage">—</span>
+              </div>
+              <div class="composer__row">
+                <textarea id="chatInput" rows="1" placeholder="输入消息…（Enter 发送，Shift+Enter 换行）"></textarea>
+                <button class="btn btn--primary btn--icon" id="chatSend" style="height:38px;width:38px">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l16-8-6 16-2.5-6.5z"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================================================ SERVER -->
+      <section class="view" id="view-server">
+        <div class="view-stack">
+
+          <div class="grid grid--4">
+            <div class="card stat">
+              <div class="stat__label">服务状态</div>
+              <div class="stat__value" style="font-size:20px"><span class="pill pill--green pill--live" style="height:22px;font-size:11px"><span class="pill__dot"></span>运行中</span></div>
+              <div class="stat__foot">PID 24188 · 已运行 2h 14m</div>
+            </div>
+            <div class="card stat">
+              <div class="stat__label">监听地址</div>
+              <div class="stat__value mono" style="font-size:15px">127.0.0.1:52625</div>
+              <div class="stat__foot">Host 校验：仅本机</div>
+            </div>
+            <div class="card stat">
+              <div class="stat__label">队列 / 连接</div>
+              <div class="stat__value">0<small>/ 10</small></div>
+              <div class="stat__foot">socket 上限 10</div>
+            </div>
+            <div class="card stat">
+              <div class="stat__label">累计请求</div>
+              <div class="stat__value">1,284</div>
+              <div class="stat__foot">今日 · 错误 0</div>
+            </div>
+          </div>
+
+          <div class="grid grid--main-aside">
+            <div class="view-stack">
+              <div class="card">
+                <div class="card__head">
+                  <div>
+                    <h2>启动配置</h2>
+                    <p>对应 <span class="mono">flm serve</span> 命令行参数</p>
+                  </div>
+                  <div class="spacer"></div>
+                  <div class="row" style="gap:6px">
+                    <button class="btn btn--sm" id="restartServerBtn">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 11-2.6-6.4"/><path d="M21 4v5h-5"/></svg>
+                      应用并重启
+                    </button>
+                    <button class="btn btn--sm btn--danger" id="stopServerBtn">停止</button>
+                  </div>
+                </div>
+                <div class="card__body stack" style="gap:14px">
+
+                  <div class="split-2">
+                    <div class="field">
+                      <label>主模型（LLM）</label>
+                      <select class="select" id="srvModel"></select>
+                      <div class="field__hint">留空则按请求按需加载</div>
+                    </div>
+                    <div class="field">
+                      <label>ASR sidecar</label>
+                      <select class="select" id="srvAsr">
+                        <option value="">关闭</option>
+                        <option value="r2t2:1.7b">r2t2:1.7b（支持流式）</option>
+                        <option value="whisper-v3:turbo">whisper-v3:turbo（默认）</option>
+                      </select>
+                      <div class="field__hint"><span class="mono">-a &lt;tag&gt;</span> · 与 LLM 并发加载</div>
+                    </div>
+                  </div>
+
+                  <div class="split-2">
+                    <div class="field">
+                      <label>端口</label>
+                      <input class="input input--mono" id="srvPort" value="52625">
+                    </div>
+                    <div class="field">
+                      <label>Host</label>
+                      <input class="input input--mono" id="srvHost" value="127.0.0.1">
+                    </div>
+                  </div>
+
+                  <div class="split-2">
+                    <div class="field">
+                      <label>上下文长度</label>
+                      <select class="select" id="srvCtx">
+                        <option>默认（模型自带）</option>
+                        <option>4096</option>
+                        <option>8192</option>
+                        <option>16384</option>
+                        <option selected>32768</option>
+                        <option>65536</option>
+                        <option>131072</option>
+                      </select>
+                      <div class="field__hint">非 2 的幂会自动向上取整，最小 512</div>
+                    </div>
+                    <div class="field">
+                      <label>NPU 功耗模式</label>
+                      <select class="select" id="srvPmode">
+                        <option>performance（默认）</option>
+                        <option>balanced</option>
+                        <option>powersaver</option>
+                        <option>turbo</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div class="split-2">
+                    <div class="field">
+                      <label>请求队列长度 <span class="mono hint">--q-len</span></label>
+                      <input class="input input--mono" value="10">
+                    </div>
+                    <div class="field">
+                      <label>最大 socket 连接 <span class="mono hint">--socket</span></label>
+                      <input class="input input--mono" value="10">
+                    </div>
+                  </div>
+
+                  <div class="divider"></div>
+
+                  <div class="stack stack--sm">
+                    <label class="switch"><input type="checkbox" checked><span class="switch__track"></span><span class="switch__label">启用 CORS（默认仅本机来源）</span></label>
+                    <label class="switch"><input type="checkbox" checked><span class="switch__track"></span><span class="switch__label">前缀缓存 <span class="mono hint">--prefix-slots 8</span></span></label>
+                    <label class="switch"><input type="checkbox"><span class="switch__track"></span><span class="switch__label">自动模型路由 <span class="mono hint">--auto-model</span>（实验性）</span></label>
+                    <label class="switch"><input type="checkbox" checked><span class="switch__track"></span><span class="switch__label">quiet 模式（减少日志）</span></label>
+                  </div>
+
+                  <div class="code-block">
+                    <div class="code-block__head">生成的命令</div>
+                    <pre id="cmdPreview">flm serve qwen3.5:4b -a whisper-v3:turbo -p 52625 -c 32768 --pmode performance</pre>
+                  </div>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card__head">
+                  <div>
+                    <h2>服务日志</h2>
+                    <p>实时输出（已过滤 prompts）</p>
+                  </div>
+                  <div class="spacer"></div>
+                  <button class="btn btn--sm btn--ghost" id="clearServerLog">清空</button>
+                </div>
+                <div class="card__body">
+                  <div class="log" id="serverLog"></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="view-stack">
+              <div class="card">
+                <div class="card__head">
+                  <div>
+                    <h2>API 端点</h2>
+                    <p>OpenAI 兼容</p>
+                  </div>
+                  <div class="spacer"></div>
+                  <button class="btn btn--sm btn--ghost" id="copyBaseBtn" title="复制 Base URL">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a1 1 0 011-1h10"/></svg>
+                  </button>
+                </div>
+                <div class="card__body stack stack--sm">
+                  <div class="field">
+                    <label>Base URL</label>
+                    <div class="input-group">
+                      <input class="input input--mono" value="http://127.0.0.1:52625/v1" readonly>
+                    </div>
+                  </div>
+                  <div class="field">
+                    <label>API Key</label>
+                    <input class="input input--mono" value="flm" readonly>
+                    <div class="field__hint">FLM 不校验密钥，任意非空字符串即可</div>
+                  </div>
+
+                  <div class="divider"></div>
+
+                  <div class="endpoint"><span class="method method--post">POST</span><span class="endpoint__path">/v1/chat/completions</span></div>
+                  <div class="endpoint"><span class="method method--post">POST</span><span class="endpoint__path">/v1/completions</span></div>
+                  <div class="endpoint"><span class="method method--post">POST</span><span class="endpoint__path">/v1/embeddings</span></div>
+                  <div class="endpoint"><span class="method method--post">POST</span><span class="endpoint__path">/v1/audio/transcriptions</span></div>
+                  <div class="endpoint"><span class="method method--post">POST</span><span class="endpoint__path">/v1/responses</span></div>
+                  <div class="endpoint"><span class="method method--post">POST</span><span class="endpoint__path">/v1/messages</span></div>
+                  <div class="endpoint"><span class="method method--get">GET</span><span class="endpoint__path">/v1/models</span></div>
+                  <div class="endpoint"><span class="method method--get">GET</span><span class="endpoint__path">/v1/flm/devices</span></div>
+                  <div class="endpoint"><span class="method method--get">GET</span><span class="endpoint__path">/health</span></div>
+                  <div class="endpoint"><span class="method method--get">GET</span><span class="endpoint__path">/api/ps</span></div>
+                </div>
+                <div class="card__foot">
+                  <button class="btn btn--sm btn--block" id="testApiBtn">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 4l14 8-14 8z"/></svg>
+                    发送测试请求
+                  </button>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card__head"><h2>设备负载</h2><div class="spacer"></div><span class="pill pill--neutral">2s 刷新</span></div>
+                <div class="card__body stack">
+                  <div>
+                    <div class="row" style="justify-content:space-between;margin-bottom:4px">
+                      <span style="font-size:12px;font-weight:550">NPU</span>
+                      <span class="mono hint">18% · 本进程 18%</span>
+                    </div>
+                    <div class="meter meter--blue"><i style="width:18%"></i></div>
+                    <div class="hint" style="margin-top:4px">共享内存 1.9 GB · 专用 0</div>
+                  </div>
+                  <div>
+                    <div class="row" style="justify-content:space-between;margin-bottom:4px">
+                      <span style="font-size:12px;font-weight:550">iGPU</span>
+                      <span class="mono hint">7% · 本进程 0%</span>
+                    </div>
+                    <div class="meter meter--green"><i style="width:7%"></i></div>
+                    <div class="hint" style="margin-top:4px">其他应用占用中</div>
+                  </div>
+                  <div class="divider"></div>
+                  <div class="kv__row" style="border:0;padding:2px 0"><span class="kv__k">可用内存</span><span class="kv__v num">21.4 GB</span></div>
+                  <div class="kv__row" style="border:0;padding:2px 0"><span class="kv__k">队列请求</span><span class="kv__v num">0</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================================================ STORAGE -->
+      <section class="view" id="view-storage">
+        <div class="view-stack">
+
+          <div class="callout callout--warn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 9v4m0 3h.01"/><path d="M10.3 3.9L2.5 17a2 2 0 001.7 3h15.6a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/></svg>
+            <div>
+              模型目录由环境变量 <span class="mono">FLM_MODEL_PATH</span> 决定。写入 <b>用户级</b> 变量需要重启 FLM 进程（含本应用拉起的 serve）才会生效。
+            </div>
+          </div>
+
+          <div class="grid grid--main-aside">
+            <div class="view-stack">
+              <div class="card">
+                <div class="card__head">
+                  <div>
+                    <h2>模型存储路径</h2>
+                    <p>决定 <span class="mono">flm pull</span> 与 <span class="mono">flm list</span> 的查找位置</p>
+                  </div>
+                </div>
+                <div class="card__body stack">
+                  <div class="field">
+                    <label>当前生效路径</label>
+                    <div class="input-group">
+                      <input class="input input--mono" id="modelPathInput" value="C:\Users\lyizhuo\.flm\models">
+                      <button class="btn" id="browsePathBtn">浏览…</button>
+                    </div>
+                    <div class="field__hint" id="pathSourceHint">来源：默认值（未设置 FLM_MODEL_PATH）</div>
+                  </div>
+
+                  <div class="row row--wrap" style="gap:8px">
+                    <button class="btn btn--primary" id="savePathBtn">设为用户环境变量</button>
+                    <button class="btn" id="openPathBtn">在资源管理器中打开</button>
+                    <button class="btn btn--ghost" id="resetPathBtn">恢复默认</button>
+                  </div>
+
+                  <div class="divider"></div>
+
+                  <div class="eyebrow">建议路径（同盘迁移）</div>
+                  <div class="stack stack--sm">
+                    <button class="endpoint" style="cursor:pointer;text-align:left" data-pickpath="D:\FLM\models">
+                      <span class="method method--get">D:</span>
+                      <span class="endpoint__path">D:\FLM\models</span>
+                      <span class="endpoint__desc">磁盘剩余 412 GB</span>
+                    </button>
+                    <button class="endpoint" style="cursor:pointer;text-align:left" data-pickpath="C:\Users\lyizhuo\.flm\models">
+                      <span class="method method--get">C:</span>
+                      <span class="endpoint__path">C:\Users\lyizhuo\.flm\models</span>
+                      <span class="endpoint__desc">默认 · 剩余 88 GB</span>
+                    </button>
+                  </div>
+
+                  <div class="callout callout--accent">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M11 12h1v4h1"/></svg>
+                    <div>本应用会在启动子进程时注入 <span class="mono">FLM_MODEL_PATH</span>，因此切换路径<b>无需重启系统</b>；但外部已开的终端仍需自行重启。</div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card__head">
+                  <div>
+                    <h2>磁盘占用</h2>
+                    <p>按模型统计</p>
+                  </div>
+                  <div class="spacer"></div>
+                  <span class="pill pill--neutral">623 MB / 已装 5</span>
+                </div>
+                <div class="card__body">
+                  <div class="stack">
+                    <div>
+                      <div class="row" style="justify-content:space-between;font-size:12px;margin-bottom:4px">
+                        <span class="mono">qwen3:4b</span><span class="hint num">4.0 GB</span>
+                      </div>
+                      <div class="meter"><i style="width:100%"></i></div>
+                    </div>
+                    <div>
+                      <div class="row" style="justify-content:space-between;font-size:12px;margin-bottom:4px">
+                        <span class="mono">gemma3:4b</span><span class="hint num">4.0 GB</span>
+                      </div>
+                      <div class="meter"><i style="width:100%"></i></div>
+                    </div>
+                    <div>
+                      <div class="row" style="justify-content:space-between;font-size:12px;margin-bottom:4px">
+                        <span class="mono">llama3.2:1b</span><span class="hint num">1.0 GB</span>
+                      </div>
+                      <div class="meter"><i style="width:25%"></i></div>
+                    </div>
+                    <div>
+                      <div class="row" style="justify-content:space-between;font-size:12px;margin-bottom:4px">
+                        <span class="mono">whisper-v3:turbo</span><span class="hint num">0.65 GB</span>
+                      </div>
+                      <div class="meter"><i style="width:16%"></i></div>
+                    </div>
+                    <div>
+                      <div class="row" style="justify-content:space-between;font-size:12px;margin-bottom:4px">
+                        <span class="mono">embed-gemma:300m</span><span class="hint num">0.3 GB</span>
+                      </div>
+                      <div class="meter"><i style="width:8%"></i></div>
+                    </div>
+                  </div>
+                </div>
+                <div class="card__foot">
+                  <button class="btn btn--sm" id="verifyAllBtn">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
+                    校验全部（SHA-256）
+                  </button>
+                  <button class="btn btn--sm btn--ghost">打开目录</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="view-stack">
+              <div class="card">
+                <div class="card__head"><h2>FLM Core 安装</h2></div>
+                <div class="card__body">
+                  <div class="kv">
+                    <div class="kv__row"><span class="kv__k">版本</span><span class="kv__v mono">1.0.14</span></div>
+                    <div class="kv__row"><span class="kv__k">可执行文件</span><span class="kv__v mono" style="font-size:10.5px">C:\Program Files\flm\flm.exe</span></div>
+                    <div class="kv__row"><span class="kv__k">模型目录</span><span class="kv__v mono" style="font-size:10.5px">~\.flm\models</span></div>
+                    <div class="kv__row"><span class="kv__k">NPU 平台</span><span class="kv__v">aie2p</span></div>
+                    <div class="kv__row"><span class="kv__k">后端</span><span class="kv__v"><span class="tag">flm</span> <span class="tag">core</span> <span class="tag">oga-hipep</span></span></div>
+                  </div>
+                </div>
+                <div class="card__foot">
+                  <button class="btn btn--sm" data-goto="settings">更新设置</button>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card__head"><h2>清理</h2></div>
+                <div class="card__body stack stack--sm">
+                  <button class="btn btn--block" id="cleanPartBtn">
+                    清理残留 .part 文件
+                    <span class="tag" style="margin-left:auto">0 B</span>
+                  </button>
+                  <button class="btn btn--block" id="cleanCacheBtn">
+                    清理前缀缓存
+                    <span class="tag" style="margin-left:auto">—</span>
+                  </button>
+                  <button class="btn btn--block btn--danger" id="uninstallHipepBtn">
+                    卸载 hip-ep 运行时
+                  </button>
+                  <div class="hint">仅影响 <span class="mono">flm uninstall hipep</span> 自动安装的部分，不删除模型。</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================================================ SETTINGS -->
+      <section class="view" id="view-settings">
+        <div class="view-stack">
+
+          <div class="grid grid--2">
+            <div class="card">
+              <div class="card__head">
+                <div>
+                  <h2>FLM Core 更新</h2>
+                  <p>对应 GitHub Releases</p>
+                </div>
+                <div class="spacer"></div>
+                <button class="btn btn--sm" id="checkUpdateBtn">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 11-2.6-6.4"/><path d="M21 4v5h-5"/></svg>
+                  检查更新
+                </button>
+              </div>
+              <div class="card__body stack">
+                <div class="row" style="gap:10px">
+                  <div style="flex:1">
+                    <div class="row" style="gap:8px">
+                      <span style="font-size:18px;font-weight:600">v1.0.14</span>
+                      <span class="pill pill--amber" id="verPill"><span class="pill__dot"></span>新版 v1.0.15</span>
+                    </div>
+                    <div class="hint" style="margin-top:3px" id="updateCheckedAt">已安装 · 检测时间 2 分钟前</div>
+                  </div>
+                  <button class="btn btn--primary" id="updateCoreBtn">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3m0 0L8 7m4-4l4 4"/><path d="M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
+                    更新到 v1.0.15
+                  </button>
+                </div>
+
+                <div class="divider"></div>
+
+                <div class="field">
+                  <label>更新通道</label>
+                  <select class="select">
+                    <option>稳定版（Latest Release）</option>
+                    <option>预发布（Pre-release）</option>
+                  </select>
+                </div>
+
+                <div class="stack stack--sm">
+                  <label class="switch"><input type="checkbox" checked><span class="switch__track"></span><span class="switch__label">启动时检查更新</span></label>
+                  <label class="switch"><input type="checkbox"><span class="switch__track"></span><span class="switch__label">自动下载（不自动安装）</span></label>
+                  <label class="switch"><input type="checkbox" checked><span class="switch__track"></span><span class="switch__label">更新前自动停止服务</span></label>
+                </div>
+
+                <div class="callout">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M11 12h1v4h1"/></svg>
+                  <div>Windows 版通过 <span class="mono">flm-setup.msi</span> 升级；本应用会下载并静默调用 <span class="mono">msiexec /i</span>，随后重启服务。Linux 走 <span class="mono">.deb</span> / tarball。</div>
+                </div>
+
+                <div class="code-block">
+                  <div class="code-block__head">更新日志 v1.0.15</div>
+                  <pre style="max-height:110px;overflow-y:auto">· 新增 inkling-2-dflash2:mini
+· 优化 Whisper 编码器缓存策略
+· 修复 did not fit 上下文边界问题</pre>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card__head">
+                <div>
+                  <h2>下载与网络</h2>
+                  <p>模型来源与代理</p>
+                </div>
+              </div>
+              <div class="card__body stack">
+                <div class="field">
+                  <label>首选下载源</label>
+                  <select class="select">
+                    <option>HuggingFace（默认）</option>
+                    <option>ModelScope（国内加速）</option>
+                  </select>
+                  <div class="field__hint">对应 <span class="mono">--modelscope</span></div>
+                </div>
+
+                <div class="field">
+                  <label>并发下载数</label>
+                  <select class="select">
+                    <option>1（串行，最稳）</option>
+                    <option selected>2</option>
+                    <option>3</option>
+                  </select>
+                </div>
+
+                <div class="divider"></div>
+
+                <div class="stack stack--sm">
+                  <label class="switch"><input type="checkbox" checked><span class="switch__track"></span><span class="switch__label">校验 TLS 证书</span></label>
+                  <div class="field__hint" style="margin-top:-4px">关闭等价于 <span class="mono">FLM_INSECURE_DOWNLOAD=1</span>，仅在企业代理拦截时使用。</div>
+                  <label class="switch"><input type="checkbox" checked><span class="switch__track"></span><span class="switch__label">下载后校验 SHA-256</span></label>
+                </div>
+
+                <div class="field">
+                  <label>HF Token <span style="font-weight:400;color:var(--text-faint)">（可选）</span></label>
+                  <input class="input input--mono" type="password" value="hf_xxxxxxxxxxxx">
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid grid--2">
+            <div class="card">
+              <div class="card__head">
+                <div>
+                  <h2>应用行为</h2>
+                  <p>仅影响本 GUI</p>
+                </div>
+              </div>
+              <div class="card__body stack stack--sm">
+                <label class="switch"><input type="checkbox" checked><span class="switch__track"></span><span class="switch__label">关闭窗口时最小化到托盘</span></label>
+                <label class="switch"><input type="checkbox" checked><span class="switch__track"></span><span class="switch__label">退出时停止 serve 进程</span></label>
+                <label class="switch"><input type="checkbox" checked><span class="switch__track"></span><span class="switch__label">启动时自动拉起已配置的服务</span></label>
+                <label class="switch"><input type="checkbox"><span class="switch__track"></span><span class="switch__label">开机自启</span></label>
+                <div class="divider"></div>
+                <div class="field">
+                  <label>界面语言</label>
+                  <select class="select"><option>简体中文</option><option>English</option></select>
+                </div>
+                <div class="field">
+                  <label>日志保留</label>
+                  <select class="select"><option>7 天</option><option selected>30 天</option><option>不限</option></select>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card__head">
+                <div>
+                  <h2>高级 / 诊断</h2>
+                  <p>环境变量覆盖</p>
+                </div>
+                <div class="spacer"></div>
+                <button class="btn btn--sm" id="runValidateBtn2">运行自检</button>
+              </div>
+              <div class="card__body stack stack--sm">
+                <table class="table">
+                  <thead><tr><th>变量</th><th>当前值</th><th></th></tr></thead>
+                  <tbody>
+                    <tr><td class="mono">FLM_MODEL_PATH</td><td class="mono hint">未设置</td><td><button class="btn btn--sm btn--ghost">编辑</button></td></tr>
+                    <tr><td class="mono">FLM_SERVE_PORT</td><td class="mono hint">未设置</td><td><button class="btn btn--sm btn--ghost">编辑</button></td></tr>
+                    <tr><td class="mono">FLM_LOG_CONTENT</td><td class="mono hint">0</td><td><button class="btn btn--sm btn--ghost">编辑</button></td></tr>
+                    <tr><td class="mono">FLM_DISABLE_UPDATE_CHECK</td><td class="mono hint">未设置</td><td><button class="btn btn--sm btn--ghost">编辑</button></td></tr>
+                  </tbody>
+                </table>
+                <div class="callout callout--warn">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 9v4m0 3h.01"/><path d="M10.3 3.9L2.5 17a2 2 0 001.7 3h15.6a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/></svg>
+                  <div><span class="mono">FLM_LOG_CONTENT=1</span> 会把提示词与输出写进日志。在共享机器上请保持关闭。</div>
+                </div>
+                <button class="btn btn--block" id="exportDiagBtn">导出诊断包</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+    </div><!-- /viewport -->
+  </div><!-- /main -->
+</div><!-- /app -->
+
+<!-- ================= MODEL DRAWER ================= -->
+<div class="drawer-scrim" id="scrim"></div>
+<aside class="drawer" id="drawer" aria-hidden="true">
+  <div class="drawer__head">
+    <div class="type-badge type-badge--llm" id="drawerBadge" style="width:34px;height:34px">LLM</div>
+    <div style="min-width:0;flex:1">
+      <div class="mono" id="drawerTag" style="font-size:14px;font-weight:600;color:var(--text-strong);word-break:break-all">qwen3.5:4b</div>
+      <div class="hint" id="drawerName">Qwen3.5-4B-NPU2</div>
+    </div>
+    <button class="btn btn--icon btn--ghost btn--sm" id="drawerClose" aria-label="关闭">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+  </div>
+
+  <div class="drawer__body">
+    <div class="stack" style="gap:14px">
+      <div class="row row--wrap" style="gap:6px" id="drawerPills"></div>
+
+      <div class="kv" id="drawerKv"></div>
+
+      <div>
+        <div class="eyebrow" style="margin-bottom:6px">能力</div>
+        <div class="row row--wrap" style="gap:5px" id="drawerCaps"></div>
+      </div>
+
+      <div>
+        <div class="eyebrow" style="margin-bottom:6px">文件清单</div>
+        <div class="code-block">
+          <div class="code-block__head">本地 / 远端</div>
+          <pre id="drawerFiles"></pre>
+        </div>
+      </div>
+
+      <div class="callout callout--accent" id="drawerNote" style="display:none"></div>
+    </div>
+  </div>
+
+  <div class="drawer__foot" id="drawerFoot"></div>
+</aside>
+
+<!-- ================= TOASTS ================= -->
+<div class="popover-scrim" id="paramsScrim"></div>
+<div class="toast-stack" id="toasts"></div>
+
+<!-- ================= PROTOTYPE BAR ================= -->
+<div class="proto-bar">
+  <b>可交互原型</b>
+  <span class="dotsep"></span>
+  <span>数据取自 FastFlowLM v1.0.14 真实目录</span>
+  <span class="dotsep"></span>
+  <span>所有操作均为模拟，不调用真实 flm</span>
+  <span style="margin-left:auto" id="protoClock"></span>
+</div>
+
+<script src="catalog.gen.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
