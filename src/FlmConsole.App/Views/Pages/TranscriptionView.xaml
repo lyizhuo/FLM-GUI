@@ -177,6 +177,27 @@
                                 </StackPanel>
                             </Grid>
 
+                            <TextBlock Text="输出目录（可选）" Style="{StaticResource MutedText}" Margin="0,12,0,4" />
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <TextBox Grid.Column="0"
+                                         Style="{StaticResource MonoInput}"
+                                         Text="{Binding OutputDirectory}" />
+                                <Button Grid.Column="1"
+                                        Style="{StaticResource SmallButton}"
+                                        Content="浏览"
+                                        Command="{Binding BrowseOutputDirectoryCommand}"
+                                        Margin="8,0,0,0" />
+                            </Grid>
+                            <TextBlock Text="留空则每次导出时询问；设置后直接写入该目录，同名文件自动加序号"
+                                       Style="{StaticResource FaintText}"
+                                       Margin="0,3,0,0"
+                                       TextWrapping="Wrap" />
+
                             <TextBlock Text="上下文 / 热词（可选）" Style="{StaticResource MutedText}" Margin="0,12,0,4" />
                             <TextBox Style="{StaticResource TextInput}"
                                      Text="{Binding HotWords, UpdateSourceTrigger=PropertyChanged}" />

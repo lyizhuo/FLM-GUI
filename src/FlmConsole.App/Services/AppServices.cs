@@ -82,6 +82,11 @@ public sealed partial class AppSettings : ObservableObject
     /// <summary>Run a FLM Core update check in the background after launch.</summary>
     public bool CheckForUpdatesOnStart { get; set; } = true;
 
+    /// <summary>
+    /// Optional transcription export directory. Empty means ask on each export.
+    /// </summary>
+    public string TranscriptionOutputDirectory { get; set; } = string.Empty;
+
     /// <summary>Stop the local server while the FLM Core installer runs.</summary>
     public bool StopServerBeforeUpdate { get; set; } = true;
 }

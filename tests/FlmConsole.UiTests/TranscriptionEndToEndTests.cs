@@ -180,6 +180,7 @@ public class TranscriptionEndToEndTests
             client,
             catalog,
             new SilentNotifications(),
+            new MemorySettings(),
             NullLogger<TranscriptionViewModel>.Instance);
 
         vm.SyncServerState(ServerState.Running);
@@ -197,6 +198,15 @@ public class TranscriptionEndToEndTests
         Assert.True(vm.HasResult, $"未得到结果，状态：{vm.StatusText}");
         Assert.False(string.IsNullOrWhiteSpace(vm.Transcript));
         Assert.Equal("完成", vm.StatusText);
+    }
+
+    private sealed class MemorySettings : IAppSettingsStore
+    {
+        public AppSettings Current { get; private set; } = new();
+
+        public AppSettings Load() => Current;
+
+        public void Save(AppSettings settings) => Current = settings;
     }
 
     private sealed class SilentNotifications : INotificationService

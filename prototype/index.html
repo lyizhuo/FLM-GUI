@@ -382,6 +382,16 @@
                 </div>
 
                 <div class="field">
+                  <label>输出目录 <span style="font-weight:400;color:var(--text-faint)">（可选）</span></label>
+                  <div class="row" style="gap:8px">
+                    <input class="input input--mono" id="asrOutDir" placeholder="留空则导出时询问"
+                           style="flex:1;min-width:0" spellcheck="false">
+                    <button class="btn btn--sm" id="asrOutDirBtn">浏览</button>
+                  </div>
+                  <div class="field__hint">设好后「导出」直接写入该目录，同名文件自动加序号</div>
+                </div>
+
+                <div class="field">
                   <label>上下文 / 热词 <span style="font-weight:400;color:var(--text-faint)">（可选）</span></label>
                   <input class="input" id="asrPrompt" placeholder="人名、术语、主题，帮助提升准确率">
                 </div>

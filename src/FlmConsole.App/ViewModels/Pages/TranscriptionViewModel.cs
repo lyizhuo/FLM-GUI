@@ -36,6 +36,7 @@ public sealed partial class TranscriptionViewModel : PageViewModel
     private readonly IFlmServerClient _client;
     private readonly IModelCatalog _catalog;
     private readonly INotificationService _notifications;
+    private readonly IAppSettingsStore _settingsStore;
     private readonly ILogger<TranscriptionViewModel> _logger;
     private CancellationTokenSource? _transcriptionCts;
 
@@ -43,12 +44,18 @@ public sealed partial class TranscriptionViewModel : PageViewModel
         IFlmServerClient client,
         IModelCatalog catalog,
         INotificationService notifications,
+        IAppSettingsStore settingsStore,
         ILogger<TranscriptionViewModel> logger)
     {
         _client = client;
         _catalog = catalog;
         _notifications = notifications;
+        _settingsStore = settingsStore;
         _logger = logger;
+
+        // Assign the backing field: there is no UI bound yet, and saving the
+        // value back here would be a pointless disk write at startup.
+        _outputDirectory = settingsStore.Load().TranscriptionOutputDirectory;
     }
 
     // ---------------------------------------------------------------- inputs
@@ -78,6 +85,14 @@ public sealed partial class TranscriptionViewModel : PageViewModel
 
     [ObservableProperty]
     private string _hotWords = string.Empty;
+
+    /// <summary>
+    /// Where completed transcripts are exported. Empty asks for a location on
+    /// each export; a set directory writes straight through, with a numbered
+    /// filename when one already exists.
+    /// </summary>
+    [ObservableProperty]
+    private string _outputDirectory = string.Empty;
 
     [ObservableProperty]
     private bool _streamEnabled;
@@ -169,6 +184,33 @@ public sealed partial class TranscriptionViewModel : PageViewModel
         SelectedModel = AsrModels.FirstOrDefault(m => m.Tag == previous)
                         ?? AsrModels.FirstOrDefault(m => m.SupportsStreamingTranscription)
                         ?? AsrModels.FirstOrDefault();
+    }
+
+    partial void OnOutputDirectoryChanged(string value)
+    {
+        var settings = _settingsStore.Load();
+        settings.TranscriptionOutputDirectory = value.Trim();
+        _settingsStore.Save(settings);
+    }
+
+    [RelayCommand]
+    private void BrowseOutputDirectory()
+    {
+        var dialog = new Microsoft.Win32.OpenFolderDialog
+        {
+            Title = "选择转写输出目录",
+            Multiselect = false,
+        };
+
+        if (Directory.Exists(OutputDirectory))
+        {
+            dialog.InitialDirectory = OutputDirectory;
+        }
+
+        if (dialog.ShowDialog() == true)
+        {
+            OutputDirectory = dialog.FolderName;
+        }
     }
 
     partial void OnSelectedModelChanged(FlmModel? value)
@@ -398,28 +440,50 @@ public sealed partial class TranscriptionViewModel : PageViewModel
             return;
         }
 
-        var dialog = new Microsoft.Win32.SaveFileDialog
-        {
-            Title = "导出转写结果",
-            FileName = Path.GetFileNameWithoutExtension(AudioFileName) + ExtensionFor(ResponseFormat),
-            Filter = ResponseFormat switch
-            {
-                "srt" => "SRT 字幕|*.srt",
-                "vtt" => "VTT 字幕|*.vtt",
-                "text" => "文本文件|*.txt",
-                _ => "文本文件|*.txt|JSON|*.json",
-            },
-        };
+        var extension = ExtensionFor(ResponseFormat);
+        var fileName = BuildExportFileName(AudioFileName, extension);
+        var directory = OutputDirectory.Trim();
 
-        if (dialog.ShowDialog() != true)
+        string targetPath;
+        if (directory.Length > 0)
         {
-            return;
+            // A configured folder exports without a dialog; an invalid one is
+            // reported here rather than silently falling back to a prompt.
+            if (!Directory.Exists(directory))
+            {
+                _notifications.Error("输出目录不存在", directory);
+                return;
+            }
+
+            targetPath = NextAvailablePath(Path.Combine(directory, fileName));
+        }
+        else
+        {
+            var dialog = new Microsoft.Win32.SaveFileDialog
+            {
+                Title = "导出转写结果",
+                FileName = fileName,
+                Filter = ResponseFormat switch
+                {
+                    "srt" => "SRT 字幕|*.srt",
+                    "vtt" => "VTT 字幕|*.vtt",
+                    "text" => "文本文件|*.txt",
+                    _ => "JSON|*.json|文本文件|*.txt",
+                },
+            };
+
+            if (dialog.ShowDialog() != true)
+            {
+                return;
+            }
+
+            targetPath = dialog.FileName;
         }
 
         try
         {
-            File.WriteAllText(dialog.FileName, Transcript);
-            _notifications.Success("已导出", dialog.FileName);
+            File.WriteAllText(targetPath, Transcript);
+            _notifications.Success("已导出", targetPath);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -427,11 +491,42 @@ public sealed partial class TranscriptionViewModel : PageViewModel
         }
     }
 
+    private static string BuildExportFileName(string audioFileName, string extension)
+    {
+        var name = Path.GetFileNameWithoutExtension(audioFileName);
+        return (string.IsNullOrWhiteSpace(name) ? "transcript" : name) + extension;
+    }
+
+    /// <summary>
+    /// Keeps exports from overwriting each other: <c>meeting.json</c>,
+    /// <c>meeting (2).json</c>, and so on.
+    /// </summary>
+    private static string NextAvailablePath(string path)
+    {
+        if (!File.Exists(path))
+        {
+            return path;
+        }
+
+        var directory = Path.GetDirectoryName(path)!;
+        var name = Path.GetFileNameWithoutExtension(path);
+        var extension = Path.GetExtension(path);
+
+        for (var index = 2; ; index++)
+        {
+            var candidate = Path.Combine(directory, $"{name} ({index}){extension}");
+            if (!File.Exists(candidate))
+            {
+                return candidate;
+            }
+        }
+    }
+
     private static string ExtensionFor(string format) => format switch
     {
         "srt" => ".srt",
         "vtt" => ".vtt",
-        "json" => ".json",
+        "json" or "verbose_json" => ".json",
         _ => ".txt",
     };
 }

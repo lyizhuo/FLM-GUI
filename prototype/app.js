@@ -917,6 +917,15 @@
     $('#chunkVal').textContent = e.target.value + ' ms';
   });
 
+  $('#asrOutDirBtn').addEventListener('click', () => {
+    const dir = prompt('输出目录（原型中模拟浏览，可粘贴真实路径）',
+      $('#asrOutDir').value || 'C:\\Users\\lyizhuo\\Documents\\FLM-transcripts');
+    if (dir !== null) {
+      $('#asrOutDir').value = dir.trim();
+      if (dir.trim()) toast('ok', '已设置输出目录', dir.trim());
+    }
+  });
+
   // waveform
   function buildWaveform() {
     const box = $('#waveform');
@@ -1078,7 +1087,13 @@
 
   $$('[data-export]').forEach(b => b.addEventListener('click', () => {
     const fmt = $('#asrFormat').value;
-    toast('ok', '已导出 transcript.' + (fmt === 'text' ? 'txt' : fmt), '格式：' + fmt);
+    const ext = fmt === 'text' ? 'txt' : (fmt === 'json' || fmt === 'verbose_json' ? 'json' : fmt);
+    const audioName = $('#audioName').textContent.trim();
+    const base = (audioName.replace(/\.[^.]+$/, '') || 'transcript').trim();
+    const file = base + '.' + ext;
+    const dir = $('#asrOutDir').value.trim();
+    const target = dir ? dir.replace(/[\\/]+$/, '') + '\\' + file : file;
+    toast('ok', '已导出 ' + file, dir ? '写入 ' + target : '未设目录，导出时会询问保存位置');
   }));
 
   $('#sendToChatBtn').addEventListener('click', () => {

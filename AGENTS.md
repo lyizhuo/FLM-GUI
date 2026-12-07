@@ -11,7 +11,7 @@
 - 上游：[ROCm/FastFlowLM](https://github.com/ROCm/FastFlowLM)
 - 本机已验证版本：**v1.0.14**
 - 平台：Windows 11（aie2p NPU）
-- 当前状态：**功能完成，已出 Release 包（0.1.1），尚未配置应用自更新源**
+- 当前状态：**功能完成，已出 Release 包（0.1.2），尚未配置应用自更新源**
 
 ---
 
@@ -112,7 +112,7 @@ FLM-GUI/
 │
 └─ tests/
    ├─ FlmConsole.Tests/   62 个（含真实 flm.exe 集成测试）
-   └─ FlmConsole.UiTests/ 39 个（VM 行为、窗口尺寸 + 真实对话/转写 E2E）
+   └─ FlmConsole.UiTests/ 41 个（VM 行为、窗口尺寸、导出 + 真实对话/转写 E2E）
 ```
 
 ---
@@ -197,9 +197,9 @@ src/FlmConsole.App/bin/Debug/net10.0-windows/FlmConsole.exe --render-snapshots /
 ### 7.2 测试
 
 ```bash
-dotnet test FlmConsole.sln -m:1                 # 全部 101 个（62 Core + 39 UI）
+dotnet test FlmConsole.sln -m:1                 # 全部 103 个（62 Core + 41 UI）
 dotnet test tests/FlmConsole.Tests              # 62 个，含真实 flm.exe
-dotnet test tests/FlmConsole.UiTests            # 39 个，含真实对话/转写 E2E
+dotnet test tests/FlmConsole.UiTests            # 41 个，含真实对话/转写 E2E
 ```
 
 **必须串行，而且要跨项目串行**：
@@ -240,9 +240,10 @@ dotnet test tests/FlmConsole.UiTests
 - 真实 R2T2 流式转写 E2E（增量追加到最终文本）
 - 设备接口降级（`/api/npu/status`：可用状态 + 活动请求）
 - 设置项不再是假开关：主题、ModelScope、启动检查更新、更新前停服务
-- Release 自包含包 `artifacts/FLM-Console-0.1.1-win-x64.zip`（73.6 MB exe）
-- 101 个测试全绿（含真实对话/流式转写 E2E）
+- Release 自包含包 `artifacts/FLM-Console-0.1.2-win-x64.zip`（73.6 MB exe）
+- 103 个测试全绿（含真实对话/流式转写 E2E）
 - 默认窗口 1100×720 DIP，按工作区收缩并记住上次大小
+- 语音转写可设置输出目录：导出直接写盘、重名自动编号；路径持久化
 
 ### 未完成
 1. **折叠侧栏的视觉未验收**（原因见 7.1 的警告；需要别的截图手段）
