@@ -73,6 +73,17 @@ public sealed class TrayService(ILogger<TrayService> logger) : ITrayService, IDi
     {
         var menu = new System.Windows.Controls.ContextMenu();
 
+        // Hardcodet opens the menu at the cursor with its top-left corner at
+        // the tray icon, i.e. down into the taskbar corner. Native tray menus
+        // open upward; reposition after the popup exists.
+        menu.Opened += (_, _) =>
+        {
+            TrayMenuPositioner.PlaceAboveTray(menu);
+            menu.Dispatcher.BeginInvoke(
+                () => TrayMenuPositioner.PlaceAboveTray(menu),
+                System.Windows.Threading.DispatcherPriority.Render);
+        };
+
         var open = new System.Windows.Controls.MenuItem { Header = "打开窗口" };
         open.Click += (_, _) => ShowWindow();
         menu.Items.Add(open);
