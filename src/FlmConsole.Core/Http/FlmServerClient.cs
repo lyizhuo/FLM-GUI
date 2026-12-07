@@ -87,19 +87,29 @@ public sealed class FlmServerClient(HttpClient http) : IFlmServerClient
         http.Timeout = options.Timeout;
     }
 
+    /// <summary>
+    /// Probes whether the server is reachable.
+    /// </summary>
+    /// <remarks>
+    /// v1.0.14 does not serve <c>/health</c> even though the docs describe it, so
+    /// reachability is taken from <c>/v1/version</c>, which every build answers.
+    /// The status code is reported so a caller can still tell 503 (model loading)
+    /// from 404 (wrong path).
+    /// </remarks>
     public async Task<HealthStatus?> GetHealthAsync(CancellationToken cancellationToken = default)
     {
         try
         {
-            using var response = await http.GetAsync("health", cancellationToken).ConfigureAwait(false);
-            // 503 means a model load is in progress: reachable but not accepting work.
+            using var response = await http.GetAsync("v1/version", cancellationToken).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
                 return new HealthStatus(false, null, (int)response.StatusCode);
             }
 
-            var dto = await response.Content.ReadFromJsonAsync<HealthDto>(JsonOptions, cancellationToken).ConfigureAwait(false);
-            return new HealthStatus(true, dto?.Model, (int)response.StatusCode);
+            var dto = await response.Content.ReadFromJsonAsync<VersionDto>(JsonOptions, cancellationToken)
+                .ConfigureAwait(false);
+
+            return new HealthStatus(true, dto?.Version, (int)response.StatusCode);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
@@ -120,11 +130,25 @@ public sealed class FlmServerClient(HttpClient http) : IFlmServerClient
         }
     }
 
+    /// <summary>
+    /// Lists the models the server knows about.
+    /// </summary>
+    /// <param name="installedOnly">
+    /// Accepted for API compatibility but has no effect on v1.0.14, which does
+    /// not implement the <c>installed</c> filter or field. Installation state
+    /// must come from <c>flm list</c>; use <see cref="ServerModelInfo.Capabilities"/>
+    /// to tell model kinds apart.
+    /// </param>
+    /// <param name="cancellationToken">Cancels the request.</param>
     public async Task<IReadOnlyList<ServerModelInfo>> GetModelsAsync(
         bool installedOnly = false,
         CancellationToken cancellationToken = default)
     {
-        var path = installedOnly ? "v1/models?installed=true" : "v1/models";
+        // Verified against v1.0.14: both /v1/models?installed=true and the
+        // "installed" field return nothing useful, so the flag is ignored here
+        // rather than silently returning the full catalogue under a misleading name.
+        _ = installedOnly;
+        var path = "v1/models";
         try
         {
             var dto = await http.GetFromJsonAsync<ModelListDto>(path, JsonOptions, cancellationToken).ConfigureAwait(false);
@@ -268,90 +292,136 @@ public sealed class FlmServerClient(HttpClient http) : IFlmServerClient
         TranscriptionRequest request,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        using var content = new MultipartFormDataContent();
-        var fileStream = File.OpenRead(request.FilePath);
-        try
+        // Hand-built multipart: FLM expects the shape curl sends, with a quoted
+        // name/filename, the file part first, and the file typed as
+        // application/octet-stream. System.Net.Http.MultipartFormDataContent
+        // writes unquoted names and reorders the part headers, and the server
+        // answers "Could not decode audio data" for it.
+        var boundary = "----FlmConsole" + Guid.NewGuid().ToString("N");
+        var fileName = Path.GetFileName(request.FilePath);
+
+        var body = new MemoryStream();
+        void WriteAscii(string text)
         {
-            var fileContent = new StreamContent(fileStream);
-            content.Add(fileContent, "file", Path.GetFileName(request.FilePath));
-            content.Add(new StringContent(request.Model), "model");
-            content.Add(new StringContent(request.ResponseFormat), "response_format");
+            var buffer = System.Text.Encoding.ASCII.GetBytes(text);
+            body.Write(buffer, 0, buffer.Length);
+        }
+
+        WriteAscii("--" + boundary + "\r\n");
+        WriteAscii("Content-Disposition: form-data; name=\"file\"; filename=\""
+                   + fileName + "\"\r\n");
+        WriteAscii("Content-Type: application/octet-stream\r\n\r\n");
+
+        {
+            // Buffered before sending so the whole body is assembled in order and
+            // the file handle is released before the request starts.
+            using var fileStream = File.OpenRead(request.FilePath);
+            await fileStream.CopyToAsync(body, cancellationToken).ConfigureAwait(false);
+        }
+
+        WriteAscii("\r\n");
+
+        foreach (var field in TextFields())
+        {
+            WriteAscii("--" + boundary + "\r\n");
+            WriteAscii("Content-Disposition: form-data; name=\"" + field.Name + "\"\r\n\r\n");
+            WriteAscii(field.Value);
+            WriteAscii("\r\n");
+        }
+
+        WriteAscii("--" + boundary + "--\r\n");
+
+        using var content = new ByteArrayContent(body.ToArray());
+        content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("multipart/form-data");
+        content.Headers.ContentType.Parameters.Add(
+            new System.Net.Http.Headers.NameValueHeaderValue("boundary", boundary));
+
+        using var httpRequest = new HttpRequestMessage(HttpMethod.Post, "v1/audio/transcriptions")
+        {
+            Content = content,
+        };
+
+        using var response = await http.SendAsync(
+            httpRequest, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+
+        if (!response.IsSuccessStatusCode)
+        {
+            var error = await ReadErrorAsync(response, cancellationToken).ConfigureAwait(false);
+            yield return TranscriptionChunk.Failed(error);
+            yield break;
+        }
+
+        if (!request.Stream)
+        {
+            var raw = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            var text = request.ResponseFormat switch
+            {
+                "text" => raw,
+                _ => TryExtractTranscriptionText(raw) ?? raw,
+            };
+            yield return TranscriptionChunk.Final(text);
+            yield break;
+        }
+
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        using var reader = new StreamReader(stream, System.Text.Encoding.UTF8);
+
+        await foreach (var sse in SseReader.ReadAsync(reader, cancellationToken).ConfigureAwait(false))
+        {
+            if (sse.Data is "[DONE]")
+            {
+                yield return TranscriptionChunk.Completed();
+                yield break;
+            }
+
+            TranscriptionEventDto? evt;
+            try
+            {
+                evt = JsonSerializer.Deserialize<TranscriptionEventDto>(sse.Data, JsonOptions);
+            }
+            catch (JsonException)
+            {
+                continue;
+            }
+
+            switch (evt?.Type)
+            {
+                case "transcript.text.delta" when evt.Delta is { Length: > 0 } delta:
+                    yield return TranscriptionChunk.Delta(delta);
+                    break;
+
+                case "transcript.text.done" when evt.Text is { Length: > 0 } finalText:
+                    yield return TranscriptionChunk.Final(finalText);
+                    break;
+            }
+        }
+
+        (string Name, string Value)[] TextFields()
+        {
+            var fields = new List<(string, string)>
+            {
+                ("model", request.Model),
+                ("response_format", request.ResponseFormat),
+            };
 
             if (!string.IsNullOrWhiteSpace(request.Language))
             {
-                content.Add(new StringContent(request.Language), "language");
+                fields.Add(("language", request.Language));
             }
 
             if (!string.IsNullOrWhiteSpace(request.Prompt))
             {
-                content.Add(new StringContent(request.Prompt), "prompt");
+                fields.Add(("prompt", request.Prompt));
             }
 
             if (request.Stream)
             {
-                content.Add(new StringContent("true"), "stream");
-                content.Add(new StringContent(request.ChunkSizeMs.ToString()), "chunk_size_ms");
+                fields.Add(("stream", "true"));
+                fields.Add(("chunk_size_ms",
+                    request.ChunkSizeMs.ToString(System.Globalization.CultureInfo.InvariantCulture)));
             }
 
-            using var httpRequest = new HttpRequestMessage(HttpMethod.Post, "v1/audio/transcriptions") { Content = content };
-            using var response = await http.SendAsync(
-                httpRequest, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
-
-            if (!response.IsSuccessStatusCode)
-            {
-                var error = await ReadErrorAsync(response, cancellationToken).ConfigureAwait(false);
-                yield return TranscriptionChunk.Failed(error);
-                yield break;
-            }
-
-            if (!request.Stream)
-            {
-                var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-                var text = request.ResponseFormat switch
-                {
-                    "text" => body,
-                    _ => TryExtractTranscriptionText(body) ?? body,
-                };
-                yield return TranscriptionChunk.Final(text);
-                yield break;
-            }
-
-            await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-            using var reader = new StreamReader(stream, Encoding.UTF8);
-
-            await foreach (var sse in SseReader.ReadAsync(reader, cancellationToken).ConfigureAwait(false))
-            {
-                if (sse.Data is "[DONE]")
-                {
-                    yield return TranscriptionChunk.Completed();
-                    yield break;
-                }
-
-                TranscriptionEventDto? evt;
-                try
-                {
-                    evt = JsonSerializer.Deserialize<TranscriptionEventDto>(sse.Data, JsonOptions);
-                }
-                catch (JsonException)
-                {
-                    continue;
-                }
-
-                switch (evt?.Type)
-                {
-                    case "transcript.text.delta" when evt.Delta is { Length: > 0 } delta:
-                        yield return TranscriptionChunk.Delta(delta);
-                        break;
-
-                    case "transcript.text.done" when evt.Text is { Length: > 0 } finalText:
-                        yield return TranscriptionChunk.Final(finalText);
-                        break;
-                }
-            }
-        }
-        finally
-        {
-            await fileStream.DisposeAsync().ConfigureAwait(false);
+            return fields.ToArray();
         }
     }
 
@@ -409,9 +479,12 @@ public sealed class FlmServerClient(HttpClient http) : IFlmServerClient
         dto.Id ?? "unknown",
         dto.Capabilities ?? [],
         dto.ContextLength ?? 0,
+        // The field is documented but absent in v1.0.14; default to false and let
+        // the CLI be the source of truth for what is on disk.
         dto.Installed ?? false,
         dto.Backend,
-        dto.Device);
+        dto.Device,
+        dto.Architecture?.InputModalities ?? []);
 
     private static DeviceLoad MapDevice(DeviceDto dto) => new(
         dto.Device ?? "unknown",
@@ -443,10 +516,16 @@ public sealed class FlmServerClient(HttpClient http) : IFlmServerClient
     {
         [JsonPropertyName("id")] public string? Id { get; init; }
         [JsonPropertyName("capabilities")] public List<string>? Capabilities { get; init; }
+        [JsonPropertyName("architecture")] public ArchitectureDto? Architecture { get; init; }
         [JsonPropertyName("context_length")] public int? ContextLength { get; init; }
         [JsonPropertyName("installed")] public bool? Installed { get; init; }
         [JsonPropertyName("backend")] public string? Backend { get; init; }
         [JsonPropertyName("device")] public string? Device { get; init; }
+    }
+
+    private sealed class ArchitectureDto
+    {
+        [JsonPropertyName("input_modalities")] public List<string>? InputModalities { get; init; }
     }
 
     private sealed class DevicesDto

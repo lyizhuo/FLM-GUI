@@ -1,0 +1,279 @@
+using System.IO;
+using System.Net.Http;
+using System.Windows;
+using FlmConsole.App.Services;
+using FlmConsole.App.Theme;
+using FlmConsole.App.ViewModels;
+using FlmConsole.App.ViewModels.Pages;
+using FlmConsole.Core.Catalog;
+using FlmConsole.Core.Cli;
+using FlmConsole.Core.Hosting;
+using FlmConsole.Core.Http;
+using FlmConsole.Core.Server;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace FlmConsole.UiTests;
+
+/// <summary>
+/// Shell behaviour that does not need a window: rail collapse, navigation state
+/// and the settings that survive a restart.
+/// </summary>
+public class ShellViewModelTests
+{
+    private static MainViewModel CreateShell()
+    {
+        var notifications = new QuietNotifications();
+        var locator = new FlmLocator(NullLogger<FlmLocator>.Instance);
+        var cli = new FlmCli(locator, NullLogger<FlmCli>.Instance);
+        var client = new FlmServerClient(new HttpClient
+        {
+            BaseAddress = new Uri("http://127.0.0.1:52625"),
+        });
+
+        return new MainViewModel(
+            new FixedTheme(),
+            notifications,
+            new NoServerHost(),
+            client,
+            new NoDownloads(),
+            new TempPath(),
+            new OverviewViewModel(client, cli, new TempPath(),
+                new NoUpdates(), NullLogger<OverviewViewModel>.Instance),
+            new ModelsViewModel(cli, new NoDownloads(), notifications, new TempPath(),
+                NullLogger<ModelsViewModel>.Instance),
+            new TranscriptionViewModel(client, cli, notifications, NullLogger<TranscriptionViewModel>.Instance),
+            new ChatViewModel(client, cli, notifications, NullLogger<ChatViewModel>.Instance),
+            new ServerViewModel(new NoServerHost(), client, cli, notifications, NullLogger<ServerViewModel>.Instance),
+            new StorageViewModel(new TempPath(), cli, notifications, NullLogger<StorageViewModel>.Instance),
+            new SettingsViewModel(new NoUpdates(), new FixedTheme(), notifications, cli,
+                new MemorySettings(), NullLogger<SettingsViewModel>.Instance),
+            NullLogger<MainViewModel>.Instance);
+    }
+
+    [Fact]
+    public void Rail_StartsExpanded()
+    {
+        var shell = CreateShell();
+
+        Assert.True(shell.IsRailExpanded);
+        Assert.Equal(232, shell.RailWidth.Value);
+    }
+
+    [Fact]
+    public void ToggleRail_CollapsesToIconWidth()
+    {
+        var shell = CreateShell();
+
+        shell.ToggleRailCommand.Execute(null);
+
+        Assert.False(shell.IsRailExpanded);
+        Assert.Equal(64, shell.RailWidth.Value);
+    }
+
+    [Fact]
+    public void ToggleRail_TwiceRestoresWidth()
+    {
+        var shell = CreateShell();
+
+        shell.ToggleRailCommand.Execute(null);
+        shell.ToggleRailCommand.Execute(null);
+
+        Assert.True(shell.IsRailExpanded);
+        Assert.Equal(232, shell.RailWidth.Value);
+    }
+
+    [Fact]
+    public void Navigation_HasSevenDistinctPages()
+    {
+        var shell = CreateShell();
+
+        Assert.Equal(7, shell.Navigation.Count);
+        Assert.Equal(7, shell.Navigation.Select(n => n.Key).Distinct().Count());
+        Assert.Equal(7, shell.Navigation.Select(n => n.Label).Distinct().Count());
+    }
+
+    [Fact]
+    public async Task Navigation_SelectingItemActivatesItsPage()
+    {
+        var shell = CreateShell();
+        var modelsItem = shell.Navigation.First(n => n.Key == "models");
+
+        await shell.NavigateCommand.ExecuteAsync(modelsItem);
+
+        Assert.Same(modelsItem, shell.SelectedNavigation);
+        Assert.Same(modelsItem.Page, shell.CurrentPage);
+        Assert.Equal("模型库", shell.PageTitle);
+        Assert.True(modelsItem.IsActive);
+    }
+
+    [Fact]
+    public async Task Navigation_OnlyOneItemStaysActive()
+    {
+        var shell = CreateShell();
+
+        await shell.NavigateCommand.ExecuteAsync(shell.Navigation[0]);
+        var first = shell.Navigation[0];
+
+        await shell.NavigateCommand.ExecuteAsync(shell.Navigation[3]);
+
+        Assert.False(first.IsActive);
+        Assert.True(shell.Navigation[3].IsActive);
+    }
+
+    [Fact]
+    public void Settings_MinimizeToTray_Persists()
+    {
+        var store = new MemorySettings();
+        var locator = new FlmLocator(NullLogger<FlmLocator>.Instance);
+        var cli = new FlmCli(locator, NullLogger<FlmCli>.Instance);
+        var vm = new SettingsViewModel(new NoUpdates(), new FixedTheme(), new QuietNotifications(), cli, store,
+            NullLogger<SettingsViewModel>.Instance);
+
+        // Off by default in the fresh store, so flipping it must be visible there.
+        vm.MinimizeToTray = false;
+        Assert.False(store.SaveCount == 0);
+        Assert.False(store.Current.MinimizeToTray);
+    }
+
+    // ---- test doubles ----
+
+    private sealed class FixedTheme : IThemeService
+    {
+        public AppTheme Current { get; private set; } = AppTheme.Light;
+
+        public event EventHandler<AppTheme>? ThemeChanged
+        {
+            add { }
+            remove { }
+        }
+
+        public void Apply(AppTheme theme) => Current = theme;
+
+        public void Toggle() => Current = Current == AppTheme.Light ? AppTheme.Dark : AppTheme.Light;
+    }
+
+    private sealed class QuietNotifications : INotificationService
+    {
+        public event EventHandler<ToastMessage>? Raised
+        {
+            add { }
+            remove { }
+        }
+
+        public void Info(string title, string? detail = null)
+        {
+        }
+
+        public void Success(string title, string? detail = null)
+        {
+        }
+
+        public void Warning(string title, string? detail = null)
+        {
+        }
+
+        public void Error(string title, string? detail = null)
+        {
+        }
+    }
+
+    private sealed class NoServerHost : IFlmServerHost
+    {
+        public ServerState State => ServerState.Stopped;
+
+        public IReadOnlyList<string> Arguments => [];
+
+        public ServeSettings? CurrentSettings => null;
+
+        public event EventHandler<ServerState>? StateChanged
+        {
+            add { }
+            remove { }
+        }
+
+        public event EventHandler<FlmOutputLine>? LogReceived
+        {
+            add { }
+            remove { }
+        }
+
+        public Task<bool> StartAsync(ServeSettings settings, CancellationToken cancellationToken = default) =>
+            Task.FromResult(false);
+
+        public Task StopAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    private sealed class NoDownloads : IModelDownloadService
+    {
+        public IReadOnlyDictionary<string, DownloadProgress> Active { get; } = new Dictionary<string, DownloadProgress>();
+
+        public event EventHandler<DownloadProgress>? ProgressChanged
+        {
+            add { }
+            remove { }
+        }
+
+        public Task<bool> DownloadAsync(string tag, bool useModelScope = false, bool force = false,
+            CancellationToken cancellationToken = default) => Task.FromResult(false);
+
+        public Task<long?> EstimateAsync(string tag, CancellationToken cancellationToken = default) =>
+            Task.FromResult<long?>(null);
+
+        public Task RemoveAsync(string tag, CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        public Task<bool> CheckAsync(string tag, CancellationToken cancellationToken = default) =>
+            Task.FromResult(false);
+
+        public void Cancel(string tag)
+        {
+        }
+    }
+
+    private sealed class NoUpdates : FlmConsole.Core.Update.IUpdateService
+    {
+        public Task<string?> GetInstalledVersionAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<string?>("1.0.14");
+
+        public Task<FlmConsole.Core.Update.UpdateCheckResult> CheckAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(new FlmConsole.Core.Update.UpdateCheckResult("1.0.14", null, false, null));
+
+        public Task<FlmConsole.Core.Update.UpdateInstallResult> InstallAsync(
+            FlmConsole.Core.Update.FlmRelease release,
+            IProgress<double>? progress = null,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new FlmConsole.Core.Update.UpdateInstallResult(false, "disabled"));
+    }
+
+    private sealed class TempPath : IModelPathService
+    {
+        public string CurrentPath => Path.Combine(Path.GetTempPath(), "flm-models");
+
+        public ModelPathSource Source => ModelPathSource.Default;
+
+        public string DefaultPath => CurrentPath;
+
+        public Task<string> SetPathAsync(string path, CancellationToken cancellationToken = default) =>
+            Task.FromResult(path);
+
+        public Task ClearPathAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        public IReadOnlyDictionary<string, string> BuildChildEnvironment() => new Dictionary<string, string>();
+    }
+
+    private sealed class MemorySettings : IAppSettingsStore
+    {
+        public AppSettings Current { get; private set; } = new();
+
+        public int SaveCount { get; private set; }
+
+        public AppSettings Load() => Current;
+
+        public void Save(AppSettings settings)
+        {
+            Current = settings;
+            SaveCount++;
+        }
+    }
+}

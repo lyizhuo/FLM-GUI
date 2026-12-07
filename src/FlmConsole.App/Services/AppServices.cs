@@ -63,6 +63,9 @@ public sealed partial class AppSettings : ObservableObject
 
     public bool AutoStartServer { get; set; }
 
+    /// <summary>Closing the window hides it to the tray instead of exiting.</summary>
+    public bool MinimizeToTray { get; set; } = true;
+
     public bool ThemeDark { get; set; }
 }
 

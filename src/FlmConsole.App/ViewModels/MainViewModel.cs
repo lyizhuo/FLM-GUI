@@ -1,3 +1,4 @@
+using System.Windows;
 using System.Collections.ObjectModel;
 using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -164,6 +165,25 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty]
     private bool _isNpuAvailable;
 
+    /// <summary>
+    /// True when the navigation rail shows labels; false collapses it to icons.
+    /// </summary>
+    [ObservableProperty]
+    private bool _isRailExpanded = true;
+
+    /// <summary>
+    /// The rail's column width. A GridLength so the same value drives layout
+    /// without a converter.
+    /// </summary>
+    public GridLength RailWidth => IsRailExpanded
+        ? new GridLength(ExpandedRailWidth)
+        : new GridLength(CollapsedRailWidth);
+
+    private const double ExpandedRailWidth = 232;
+    private const double CollapsedRailWidth = 64;
+
+    partial void OnIsRailExpandedChanged(bool value) => OnPropertyChanged(nameof(RailWidth));
+
     public bool IsDarkTheme => _theme.Current == AppTheme.Dark;
 
     /// <summary>Live toasts shown in the corner.</summary>
@@ -216,6 +236,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     [RelayCommand]
     private void ToggleTheme() => _theme.Toggle();
+
+    [RelayCommand]
+    private void ToggleRail() => IsRailExpanded = !IsRailExpanded;
 
     [RelayCommand]
     private void DismissToast(ToastMessage? toast)

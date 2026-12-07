@@ -52,11 +52,25 @@ public sealed class ModelPathService(ILogger<ModelPathService> logger) : IModelP
 {
     private const string VariableName = "FLM_MODEL_PATH";
 
+    /// <summary>
+    /// The base directory FLM uses when no override is set.
+    /// </summary>
+    /// <remarks>
+    /// FLM appends <c>models</c> itself: packages live under
+    /// <c>%USERPROFILE%\.flm\models</c>, but the variable names the parent
+    /// <c>%USERPROFILE%\.flm</c>. Verified against the real binary — pointing
+    /// FLM_MODEL_PATH at the <c>models</c> folder makes <c>flm list</c> report
+    /// nothing installed.
+    /// </remarks>
     public string DefaultPath =>
         Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            ".flm",
-            "models");
+            ".flm");
+
+    /// <summary>
+    /// The folder that actually holds the model packages.
+    /// </summary>
+    public string PackagesDirectory => Path.Combine(CurrentPath, "models");
 
     public string CurrentPath
     {

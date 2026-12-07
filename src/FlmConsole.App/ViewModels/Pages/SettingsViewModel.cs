@@ -18,6 +18,8 @@ public sealed partial class SettingsViewModel : PageViewModel
     private readonly IThemeService _theme;
     private readonly INotificationService _notifications;
     private readonly IFlmCli _cli;
+    private readonly IAppSettingsStore _settingsStore;
+    private readonly AppSettings _settings;
     private readonly ILogger<SettingsViewModel> _logger;
 
     public SettingsViewModel(
@@ -25,13 +27,26 @@ public sealed partial class SettingsViewModel : PageViewModel
         IThemeService theme,
         INotificationService notifications,
         IFlmCli cli,
+        IAppSettingsStore settingsStore,
         ILogger<SettingsViewModel> logger)
     {
         _updates = updates;
         _theme = theme;
         _notifications = notifications;
         _cli = cli;
+        _settingsStore = settingsStore;
+        _settings = settingsStore.Load();
         _logger = logger;
+
+        // Bring the switches in line with what is persisted.
+        IsDarkTheme = _settings.ThemeDark;
+        MinimizeToTray = _settings.MinimizeToTray;
+    }
+
+    partial void OnMinimizeToTrayChanged(bool value)
+    {
+        _settings.MinimizeToTray = value;
+        _settingsStore.Save(_settings);
     }
 
     // ---------------------------------------------------------------- update
@@ -76,6 +91,7 @@ public sealed partial class SettingsViewModel : PageViewModel
     [ObservableProperty]
     private bool _isDarkTheme;
 
+    /// <summary>Closing the window hides it to the tray; persisted immediately.</summary>
     [ObservableProperty]
     private bool _minimizeToTray = true;
 

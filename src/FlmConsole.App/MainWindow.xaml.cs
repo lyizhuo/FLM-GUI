@@ -15,6 +15,7 @@ public partial class MainWindow : Window
 
         ChromeHelper.Apply(this);
         StateChanged += (_, _) => SyncMaximizeVisual();
+
     }
 
     private void OnMinimize(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;

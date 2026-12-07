@@ -107,7 +107,17 @@ public sealed record ServerModelInfo(
     int ContextLength,
     bool Installed,
     string? Backend,
-    string? Device);
+    string? Device,
+    IReadOnlyList<string> InputModalities)
+{
+    /// <summary>
+    /// True for a speech-to-text entry: it takes audio and offers no text input,
+    /// which is how a transcription-only model differs from a multimodal chat
+    /// model that also accepts audio.
+    /// </summary>
+    public bool IsTranscriptionOnly =>
+        InputModalities.Contains("audio") && !InputModalities.Contains("text");
+}
 
 public sealed record DeviceLoad(
     string Device,

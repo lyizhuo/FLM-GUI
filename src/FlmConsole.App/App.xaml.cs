@@ -60,7 +60,34 @@ public partial class App : Application
 
         MainWindow = window;
         window.Show();
+
+        // The tray icon is created once the window exists so it can restore it.
+        var tray = _services.GetRequiredService<ITrayService>();
+
+        // "Minimize to tray" persisted in settings decides whether the close
+        // button hides the window or exits; the tray menu's Exit always quits.
+        if (settings.MinimizeToTray)
+        {
+            tray.Initialize(window);
+
+            window.Closing += (sender, args) =>
+            {
+                // Leave a real shutdown alone; only an interactive close is
+                // turned into hiding.
+                if (Application.Current.ShutdownMode == ShutdownMode.OnExplicitShutdown && _isShuttingDown)
+                {
+                    return;
+                }
+
+                args.Cancel = true;
+                ((Window)sender!).Hide();
+                tray.Notify("FLM Console 仍在运行", "双击托盘图标可以重新打开窗口。");
+            };
+        }
     }
+
+    /// <summary>Set once a real shutdown begins so Closing stops hiding.</summary>
+    private bool _isShuttingDown;
 
     /// <summary>
     /// Initialises the view models and writes page snapshots, then shuts down.
@@ -74,6 +101,7 @@ public partial class App : Application
             await viewModel.InitializeAsync().ConfigureAwait(true);
 
             var files = await Rendering.SnapshotRenderer.RenderAllAsync(viewModel, outputDirectory).ConfigureAwait(true);
+
             foreach (var file in files)
             {
                 Console.WriteLine(file);
@@ -104,6 +132,7 @@ public partial class App : Application
         services.AddSingleton<IThemeService, ThemeService>();
         services.AddSingleton<INotificationService, NotificationService>();
         services.AddSingleton<IAppSettingsStore, AppSettingsStore>();
+        services.AddSingleton<ITrayService, TrayService>();
 
         services.AddSingleton<IFlmLocator, FlmLocator>();
         services.AddSingleton<IFlmCli, FlmCli>();
@@ -155,6 +184,14 @@ public partial class App : Application
             if (main is not null)
             {
                 await main.DisposeAsync().ConfigureAwait(false);
+            }
+
+            _isShuttingDown = true;
+
+            if (_services.GetService<ITrayService>() is { } tray)
+            {
+                // The tray owns a generated icon; release it on the way out.
+                (tray as IDisposable)?.Dispose();
             }
 
             await _services.DisposeAsync().ConfigureAwait(false);

@@ -180,18 +180,32 @@
                 </Grid>
             </Border>
 
-            <Grid Grid.Row="1">
+            <!-- RailScope carries the data context that the column width binds
+                 through, because ColumnDefinition has none of its own. -->
+            <Grid Grid.Row="1" x:Name="RailScope">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="232" />
+                    <!-- Auto so the rail's own Width controls the space. -->
+                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
 
         <!-- ======================================================= rail -->
 
-        <Border Grid.Column="0"
+        <Border x:Name="RailBorder"
+                Grid.Column="0"
                 Background="{DynamicResource BgPanelBrush}"
                 BorderBrush="{DynamicResource BorderBrush}"
                 BorderThickness="0,0,1,0">
+            <Border.Style>
+                <Style TargetType="Border">
+                    <Setter Property="Width" Value="232" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding IsRailExpanded}" Value="False">
+                            <Setter Property="Width" Value="64" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Border.Style>
             <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="*" />
@@ -206,13 +220,18 @@
                         <ItemsControl.ItemTemplate>
                             <DataTemplate DataType="{x:Type vm:NavigationItem}">
                                 <Button Margin="0,0,0,2"
-                                        Command="{Binding DataContext.NavigateCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                        CommandParameter="{Binding}">
+                                        Command="{Binding DataContext.NavigateCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                        CommandParameter="{Binding}"
+                                        ToolTip="{Binding Label}">
                                     <Button.Style>
                                         <Style TargetType="Button" BasedOn="{StaticResource NavButton}">
                                             <Style.Triggers>
                                                 <DataTrigger Binding="{Binding IsActive}" Value="True">
                                                     <Setter Property="Background" Value="{DynamicResource AccentTintBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding DataContext.IsRailExpanded, RelativeSource={RelativeSource AncestorType=ItemsControl}}" Value="False">
+                                                    <!-- Collapsed: the button hugs its icon and centres it. -->
+                                                    <Setter Property="HorizontalContentAlignment" Value="Center" />
                                                 </DataTrigger>
                                             </Style.Triggers>
                                         </Style>
@@ -229,20 +248,44 @@
                                                    FontFamily="Segoe MDL2 Assets"
                                                    FontSize="15"
                                                    VerticalAlignment="Center"
+                                                   HorizontalAlignment="Center"
                                                    Foreground="{DynamicResource TextMutedBrush}" />
 
                                         <TextBlock Grid.Column="1"
                                                    Text="{Binding Label}"
                                                    Margin="10,0,0,0"
                                                    VerticalAlignment="Center"
-                                                   FontSize="13"
-                                                   Foreground="{DynamicResource TextMutedBrush}" />
+                                                   FontSize="13">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding DataContext.IsRailExpanded, RelativeSource={RelativeSource AncestorType=ItemsControl}}" Value="False">
+                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
 
                                         <Border Grid.Column="2"
                                                 Background="{DynamicResource BorderSoftBrush}"
                                                 CornerRadius="8"
-                                                Padding="6,1"
-                                                Visibility="{Binding Badge, Converter={StaticResource StringNotEmptyToVisibility}}">
+                                                Padding="6,1">
+                                            <Border.Style>
+                                                <Style TargetType="Border">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                    <Style.Triggers>
+                                                        <!-- Nothing to show without badge text. -->
+                                                        <DataTrigger Binding="{Binding Badge}" Value="{x:Null}">
+                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding DataContext.IsRailExpanded, RelativeSource={RelativeSource AncestorType=ItemsControl}}" Value="False">
+                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
                                             <TextBlock Text="{Binding Badge}"
                                                        FontSize="10"
                                                        FontWeight="SemiBold"
@@ -255,14 +298,15 @@
                     </ItemsControl>
                 </ScrollViewer>
 
-                <!-- footer -->
-                <StackPanel Grid.Row="1" Margin="8,0,8,12">
+                <!-- footer: server state pill, then the collapse toggle -->
+                <StackPanel Grid.Row="1" Margin="8,0,8,10">
                     <Border Background="{DynamicResource BgSubtleBrush}"
                             BorderBrush="{DynamicResource BorderSoftBrush}"
                             BorderThickness="1"
                             CornerRadius="6"
-                            Padding="9,8">
-                        <StackPanel Orientation="Horizontal">
+                            Padding="9,8"
+                            ToolTip="{Binding ServerStatusText}">
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
                             <Ellipse Width="7" Height="7" VerticalAlignment="Center">
                                 <Ellipse.Style>
                                     <Style TargetType="Ellipse">
@@ -276,6 +320,15 @@
                                 </Ellipse.Style>
                             </Ellipse>
                             <StackPanel Margin="8,0,0,0">
+                                <StackPanel.Style>
+                                    <Style TargetType="StackPanel">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsRailExpanded}" Value="False">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </StackPanel.Style>
                                 <TextBlock Text="{Binding ServerStatusText}"
                                            FontSize="11.5"
                                            FontWeight="SemiBold"
@@ -286,6 +339,30 @@
                             </StackPanel>
                         </StackPanel>
                     </Border>
+
+                    <Button Style="{StaticResource NavButton}"
+                            Margin="0,6,0,0"
+                            Command="{Binding ToggleRailCommand}"
+                            HorizontalAlignment="Stretch"
+                            ToolTip="折叠 / 展开侧栏">
+                        <Grid HorizontalAlignment="Center">
+                            <TextBlock FontFamily="Segoe MDL2 Assets"
+                                       FontSize="12"
+                                       HorizontalAlignment="Center"
+                                       Foreground="{DynamicResource TextSoftBrush}">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Text" Value="&#xE76B;" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsRailExpanded}" Value="False">
+                                                <Setter Property="Text" Value="&#xE76C;" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </Grid>
+                    </Button>
                 </StackPanel>
             </Grid>
         </Border>

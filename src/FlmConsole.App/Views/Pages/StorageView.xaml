@@ -22,9 +22,11 @@
                     Padding="12,9"
                     Margin="0,0,0,14">
                 <TextBlock FontSize="11.5" TextWrapping="Wrap" Foreground="{DynamicResource AmberBrush}">
-                    <Run Text="模型目录由环境变量" />
+                    <Run Text="FLM 在" />
                     <Run Text="FLM_MODEL_PATH" FontFamily="{StaticResource MonoFont}" />
-                    <Run Text="决定。写入用户级变量需要重启外部终端才会生效；本应用拉起的子进程会立即使用新路径。" />
+                    <Run Text="指定的目录下读取" />
+                    <Run Text="models" FontFamily="{StaticResource MonoFont}" />
+                    <Run Text="子目录。写入用户级变量需要重启外部终端才会生效；本应用拉起的子进程会立即使用新路径。" />
                 </TextBlock>
             </Border>
 
@@ -42,7 +44,7 @@
                             <Border Padding="16,13" BorderBrush="{DynamicResource BorderSoftBrush}" BorderThickness="0,0,0,1">
                                 <StackPanel>
                                     <TextBlock Text="模型存储路径" Style="{StaticResource H2Text}" />
-                                    <TextBlock Text="决定 flm pull 与 flm list 的查找位置"
+                                    <TextBlock Text="FLM 在此目录下读取 models 子目录"
                                                Style="{StaticResource FaintText}"
                                                Margin="0,2,0,0" />
                                 </StackPanel>
@@ -72,6 +74,24 @@
                                 <TextBlock Text="{Binding PathSourceText}"
                                            Style="{StaticResource FaintText}"
                                            Margin="0,4,0,0" />
+
+                                <Grid Margin="0,6,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0"
+                                               Text="实际模型目录"
+                                               FontSize="11"
+                                               Foreground="{DynamicResource TextFaintBrush}" />
+                                    <TextBlock Grid.Column="1"
+                                               Text="{Binding PackagesPath}"
+                                               Margin="8,0,0,0"
+                                               FontFamily="{StaticResource MonoFont}"
+                                               FontSize="10.5"
+                                               TextWrapping="Wrap"
+                                               Foreground="{DynamicResource TextMutedBrush}" />
+                                </Grid>
 
                                 <!-- Warns when the path looks one level too high. -->
                                 <Border Background="{DynamicResource AmberBgBrush}"
