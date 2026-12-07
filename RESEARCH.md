@@ -11,7 +11,7 @@ FLM 不是一个完整的可编程平台，它的能力分成三层，**GUI 必�
 
 | 层 | 能力 | GUI 的做法 |
 |---|---|---|
-| **HTTP（运行时）** | 推理、转写、模型列表、设备负载、健康检查 | 直接 HTTP 调用，实时、结构化 |
+| **HTTP（运行时）** | 推理、转写、模型列表、NPU 状态、版本探活 | 直接 HTTP 调用，实时、结构化 |
 | **CLI（管理）** | 下载、删除、校验、更新 | `Process` 子进程 + 解析 stdout |
 | **环境变量（配置）** | 模型目录、端口、日志级别 | 启动子进程时注入 |
 
@@ -41,36 +41,35 @@ FLM 不是一个完整的可编程平台，它的能力分成三层，**GUI 必�
 
 | 方法 | 路径 | 返回 |
 |---|---|---|
-| GET | `/health` | `{status, model}`；加载中返回 503 |
-| GET | `/v1/models` | 目录全量 + `installed` / `capabilities` / `context_length` |
+| GET | `/v1/version` | `{version}`；**v1.0.14 的探活端点** |
+| GET | `/v1/models` | 目录全量 + `capabilities` / `context_length` |
 | GET | `/v1/models/{id}` | 单个条目 |
-| GET | `/v1/version` | `{version}` |
-| GET | `/v1/flm/devices` | NPU/GPU 利用率、内存、队列深度 |
-| GET | `/api/ps` | 当前驻留模型 |
+| GET | `/api/npu/status` | `{npu_available, active_requests, message}` |
+| GET | `/api/ps` | 当前驻留的对话模型（ASR sidecar 不列出） |
 | GET | `/api/tags` | Ollama 风格模型列表 |
 | POST | `/api/show` | 单个模型详情 |
 | POST | `/api/pull` | ⚠️ **未实现，恒返回错误** |
 
-`GET /v1/models?installed=true` 是最有价值的端点——一次调用同时拿到
-"目录里有什么" 和 "本机装了什么"，GUI 的模型库页应以此为主数据源。
+**更正（2026-12-07，实测 v1.0.14）：**
 
-### `/v1/flm/devices` 返回结构
+- `/health` **不存在**，返回 404。文档和本文件早先的记录都是错的。
+- `/v1/flm/devices` **也不存在**：`server.cpp` 只注册了 `/api/npu/status`，
+  二进制里没有 `flm/devices` 字符串。因此 v1.0.14 **拿不到 NPU/GPU 利用率**，
+  只能拿到 NPU 是否可用和当前活动请求数。GUI 已降级为显示状态，不再伪造 0%。
+- `GET /v1/models?installed=true` **没有实现**：它忽略参数，返回全量，
+  响应里也没有 `installed` 字段。安装状态只能从 `flm list --json` 取。
+  这是「模型库」页以 CLI 目录为主数据源、HTTP 目录只用于补充元数据的原因。
+- 流式对话需要在请求里带 `stream_options: {include_usage: true}`，
+  否则最后一帧没有 `usage`，UI 只能显示首字延迟和总耗时。
+
+`/api/npu/status` 返回结构：
 
 ```json
-{
-  "devices": [
-    {"device":"npu","name":"...","utilization_percent":18,
-     "own_utilization_percent":18,"memory_shared_bytes":..., "memory_dedicated_bytes":0},
-    {"device":"gpu", ...}
-  ],
-  "system_memory_available_bytes": ...,
-  "sampled_at": "2026-...",
-  "server": {"accelerator_busy": false, "queued_requests": 0}
-}
+{"npu_available": true, "active_requests": 0, "message": "NPU is available"}
 ```
 
-注意：`utilization_percent` 是**全系统**（含其他进程），`own_utilization_percent`
-才是本进程。两者不能相减来推算其他应用占用。
+当前项目对设备读数的处理：先试 `/v1/flm/devices`（为将来的版本保留），
+404 时回退到 `/api/npu/status`；利用率未知就显示未知，不用 0% 填充。
 
 ---
 
@@ -324,13 +323,15 @@ Release 资产（v1.0.14）：
 ### 我补充的 8 条
 
 6. **对话页** — 既然有 `chat/completions`，没有聊天界面很浪费。同时验证服务是否正常，也是 ASR 的下游（"发送到对话"）。
-7. **总览仪表盘** — NPU/GPU 负载、驻留模型、内存、版本状态一屏可见。`/v1/flm/devices` 的数据没地方展示就浪费了。
+7. **总览仪表盘** — 驻留模型、NPU 可用状态/活动请求、版本状态一屏可见。
+   v1.0.14 没有利用率接口，GPU/内存读数暂缺（见第二节的更正）。
 8. **模型详情抽屉** — 能力、量化、文件清单、依赖关系、最低版本。用户装之前要知道会下载什么。
 9. **下载预演** — 用 `pull --dry-run` 先看体积再确认，避免 4GB 白下。
 10. **依赖与冲突提示** — `base_model` 依赖链；16 hwctx 上限导致的组合冲突。
 11. **硬件自检** — `validate --json` 做成可视化体检报告，而不是让用户看 JSON。
 12. **日志面板** — `serve` 的 stdout 需要有人接住并展示，出问题时是唯一线索。
-13. **隐私开关显式化** — `FLM_LOG_CONTENT` 会把提示词写进日志，必须做成带警告的开关。
+13. **隐私提醒** — `FLM_LOG_CONTENT` 会把提示词写进日志。当前设置页只显示
+    这条警告，尚未暴露开关；要加就必须真正把环境变量注入 serve 子进程。
 
 ---
 

@@ -9,9 +9,10 @@
              Drop="OnDrop"
              DragOver="OnDragOver">
 
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Style="{StaticResource SlimScrollViewer}">
     <Grid Margin="22,18,22,22">
         <Grid.RowDefinitions>
-            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
@@ -23,7 +24,10 @@
             </Grid.ColumnDefinitions>
 
             <!-- ================ input card -->
-            <Border Grid.Column="0" Style="{StaticResource Card}" Margin="0,0,10,0">
+            <Border Grid.Column="0"
+                    Style="{StaticResource Card}"
+                    Margin="0,0,10,0"
+                    VerticalAlignment="Top">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
@@ -34,7 +38,7 @@
                         <Grid>
                             <StackPanel>
                                 <TextBlock Text="音频转写" Style="{StaticResource H2Text}" />
-                                <TextBlock Text="上传文件或直接录音，结果可导出"
+                                <TextBlock Text="上传音频文件，结果可导出"
                                            Style="{StaticResource FaintText}"
                                            Margin="0,2,0,0" />
                             </StackPanel>
@@ -248,7 +252,7 @@
             </Border>
 
             <!-- ================ result card -->
-            <Border Grid.Column="1" Style="{StaticResource Card}">
+            <Border Grid.Column="1" Style="{StaticResource Card}" MinHeight="420">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
@@ -300,7 +304,14 @@
                             BorderBrush="{DynamicResource BorderSoftBrush}"
                             BorderThickness="0,1,0,0"
                             CornerRadius="0,0,11,11">
-                        <TextBlock Text="{Binding PerformanceText}" Style="{StaticResource FaintText}" VerticalAlignment="Center" />
+                        <Grid>
+                            <TextBlock Text="{Binding PerformanceText}" Style="{StaticResource FaintText}" VerticalAlignment="Center" />
+                            <Button HorizontalAlignment="Right"
+                                    Style="{StaticResource SmallButton}"
+                                    Content="发送到对话"
+                                    Command="{Binding SendToChatCommand}"
+                                    IsEnabled="{Binding HasResult}" />
+                        </Grid>
                     </Border>
                 </Grid>
             </Border>
@@ -313,7 +324,13 @@
                     <TextBlock Text="转写历史" Style="{StaticResource H2Text}" />
                 </Border>
 
-                <ScrollViewer VerticalScrollBarVisibility="Auto" Style="{StaticResource SlimScrollViewer}" MaxHeight="140">
+                <Grid>
+                    <TextBlock Text="转写完成后会记录在这里"
+                               Style="{StaticResource FaintText}"
+                               Margin="16,8,16,12"
+                               Visibility="{Binding History.Count, Converter={StaticResource ZeroToVisibility}}" />
+
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Style="{StaticResource SlimScrollViewer}" MaxHeight="140">
                     <ItemsControl ItemsSource="{Binding History}" Margin="10,6">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
@@ -349,8 +366,10 @@
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
-                </ScrollViewer>
+                    </ScrollViewer>
+                </Grid>
             </StackPanel>
         </Border>
     </Grid>
+    </ScrollViewer>
 </UserControl>

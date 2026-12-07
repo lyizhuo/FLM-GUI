@@ -195,10 +195,12 @@ public sealed partial class ChatViewModel : PageViewModel
         await LoadModelsAsync(cancellationToken).ConfigureAwait(true);
     }
 
-    protected override Task OnReactivateAsync(CancellationToken cancellationToken)
+    protected override async Task OnReactivateAsync(CancellationToken cancellationToken)
     {
+        // Refresh from the cached catalogue: the user may have downloaded a
+        // model since the first visit. This does not spawn flm list again.
+        await LoadModelsAsync(cancellationToken).ConfigureAwait(true);
         UpdateCanSend();
-        return Task.CompletedTask;
     }
 
     /// <summary>Called by the shell when the server starts or stops.</summary>
@@ -214,13 +216,15 @@ public sealed partial class ChatViewModel : PageViewModel
             .Where(m => m.IsInstalled && m.Kind is FlmModelKind.Llm or FlmModelKind.Vlm)
             .ToList();
 
+        var previous = SelectedModel?.Tag;
         ChatModels.Clear();
         foreach (var model in models)
         {
             ChatModels.Add(model);
         }
 
-        SelectedModel = ChatModels.FirstOrDefault();
+        HasChatModels = ChatModels.Count > 0;
+        SelectedModel = ChatModels.FirstOrDefault(m => m.Tag == previous) ?? ChatModels.FirstOrDefault();
         UpdateThinkingSupport();
         UpdateCanSend();
 
@@ -233,6 +237,20 @@ public sealed partial class ChatViewModel : PageViewModel
     /// <summary>Explains why the model picker may be empty.</summary>
     [ObservableProperty]
     private string _modelHint = string.Empty;
+
+    /// <summary>True when the picker has at least one installed chat model.</summary>
+    [ObservableProperty]
+    private bool _hasChatModels;
+
+    /// <summary>
+    /// Drops text into the composer, used by “发送到对话” on the transcription
+    /// page.
+    /// </summary>
+    public void SetDraft(string text)
+    {
+        Input = text;
+        UpdateCanSend();
+    }
 
     partial void OnSelectedModelChanged(FlmModel? value) => UpdateThinkingSupport();
 
@@ -403,6 +421,7 @@ public sealed partial class ChatViewModel : PageViewModel
             Model = model.Tag,
             Messages = history,
             Stream = true,
+            StreamOptions = new ChatStreamOptions { IncludeUsage = true },
             Temperature = Parameters.Temperature,
             TopP = Parameters.TopP,
             TopK = Parameters.TopK,

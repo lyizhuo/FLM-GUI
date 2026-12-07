@@ -160,21 +160,46 @@ public sealed class FlmServerClient(HttpClient http) : IFlmServerClient
         }
     }
 
+    /// <summary>
+    /// Reads device load. The rich <c>/v1/flm/devices</c> endpoint only exists
+    /// in newer FLM builds; v1.0.14 answers 404, so this falls back to
+    /// <c>/api/npu/status</c>, which still reports availability and the number
+    /// of active NPU requests. Utilization is then unknown rather than zero.
+    /// </summary>
     public async Task<DeviceSnapshot?> GetDevicesAsync(CancellationToken cancellationToken = default)
     {
         try
         {
-            var dto = await http.GetFromJsonAsync<DevicesDto>("v1/flm/devices", JsonOptions, cancellationToken).ConfigureAwait(false);
-            if (dto is null)
+            using var rich = await http.GetAsync("v1/flm/devices", cancellationToken).ConfigureAwait(false);
+            if (rich.IsSuccessStatusCode)
+            {
+                var dto = await rich.Content.ReadFromJsonAsync<DevicesDto>(JsonOptions, cancellationToken)
+                    .ConfigureAwait(false);
+                if (dto is not null)
+                {
+                    return new DeviceSnapshot(
+                        dto.Devices?.Select(MapDevice).ToList() ?? [],
+                        dto.SystemMemoryAvailableBytes,
+                        dto.Server?.AcceleratorBusy ?? false,
+                        dto.Server?.QueuedRequests ?? 0);
+                }
+            }
+
+            // v1.0.14: no utilization endpoint, but NPU status is real.
+            var status = await http.GetFromJsonAsync<NpuStatusDto>("api/npu/status", JsonOptions, cancellationToken)
+                .ConfigureAwait(false);
+            if (status is null)
             {
                 return null;
             }
 
             return new DeviceSnapshot(
-                dto.Devices?.Select(MapDevice).ToList() ?? [],
-                dto.SystemMemoryAvailableBytes,
-                dto.Server?.AcceleratorBusy ?? false,
-                dto.Server?.QueuedRequests ?? 0);
+                [],
+                null,
+                AcceleratorBusy: status.ActiveRequests > 0,
+                QueuedRequests: 0,
+                NpuAvailable: status.NpuAvailable,
+                ActiveRequests: status.ActiveRequests);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
@@ -526,6 +551,12 @@ public sealed class FlmServerClient(HttpClient http) : IFlmServerClient
     private sealed class ArchitectureDto
     {
         [JsonPropertyName("input_modalities")] public List<string>? InputModalities { get; init; }
+    }
+
+    private sealed class NpuStatusDto
+    {
+        [JsonPropertyName("npu_available")] public bool NpuAvailable { get; init; }
+        [JsonPropertyName("active_requests")] public int ActiveRequests { get; init; }
     }
 
     private sealed class DevicesDto

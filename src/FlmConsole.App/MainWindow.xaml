@@ -9,6 +9,7 @@
         xmlns:controls="clr-namespace:FlmConsole.App.Controls"
         mc:Ignorable="d"
         Title="FLM Console"
+        Icon="/Resources/app.ico"
         Width="1240"
         Height="820"
         MinWidth="900"
@@ -430,7 +431,7 @@
                                            FontWeight="SemiBold"
                                            VerticalAlignment="Center"
                                            Foreground="{DynamicResource TextSoftBrush}" />
-                                <TextBlock Text="{Binding NpuPercent, StringFormat={}{0:0}%}"
+                                <TextBlock Text="{Binding NpuChipText}"
                                            FontSize="10.5"
                                            FontWeight="SemiBold"
                                            Margin="5,0,0,0"

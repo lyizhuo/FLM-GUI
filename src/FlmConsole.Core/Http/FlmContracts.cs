@@ -23,6 +23,14 @@ public sealed record ChatRequest
     [JsonPropertyName("stream")]
     public bool Stream { get; init; } = true;
 
+    /// <summary>
+    /// Asks FLM to append a final chunk carrying token usage. Without it a
+    /// streaming reply never reports prompt/completion counts, so the chat page
+    /// could not show tokens or tok/s.
+    /// </summary>
+    [JsonPropertyName("stream_options")]
+    public ChatStreamOptions? StreamOptions { get; init; }
+
     [JsonPropertyName("temperature")]
     public double? Temperature { get; init; }
 
@@ -59,6 +67,12 @@ public sealed record ChatRequest
 
     [JsonPropertyName("think")]
     public bool? Think { get; init; }
+}
+
+public sealed record ChatStreamOptions
+{
+    [JsonPropertyName("include_usage")]
+    public bool IncludeUsage { get; init; }
 }
 
 public sealed record ChatMessage
@@ -99,7 +113,11 @@ public sealed record TranscriptionRequest
 
 // ---------------------------------------------------------------- results
 
-public sealed record HealthStatus(bool IsReady, string? Model, int StatusCode);
+/// <summary>
+/// Reachability of a running server. v1.0.14 has no <c>/health</c> endpoint, so
+/// the probe uses <c>/v1/version</c> and this carries the reported FLM version.
+/// </summary>
+public sealed record HealthStatus(bool IsReady, string? Version, int StatusCode);
 
 public sealed record ServerModelInfo(
     string Id,
@@ -131,7 +149,9 @@ public sealed record DeviceSnapshot(
     IReadOnlyList<DeviceLoad> Devices,
     long? SystemMemoryAvailableBytes,
     bool AcceleratorBusy,
-    int QueuedRequests)
+    int QueuedRequests,
+    bool NpuAvailable = false,
+    int ActiveRequests = 0)
 {
     public DeviceLoad? Npu => Devices.FirstOrDefault(d => d.Device.Equals("npu", StringComparison.OrdinalIgnoreCase));
 

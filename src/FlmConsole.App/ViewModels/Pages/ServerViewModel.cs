@@ -144,20 +144,38 @@ public sealed partial class ServerViewModel : PageViewModel
         SyncServerState(_host.State);
     }
 
-    protected override Task OnReactivateAsync(CancellationToken cancellationToken)
+    protected override async Task OnReactivateAsync(CancellationToken cancellationToken)
     {
+        // The catalogue is cached, so this costs no process spawn. It matters
+        // after a download: without it the pickers would keep showing the set
+        // they saw when the page first opened.
+        await LoadModelChoicesAsync(cancellationToken).ConfigureAwait(true);
         SyncServerState(_host.State);
-        return Task.CompletedTask;
     }
 
     private async Task LoadModelChoicesAsync(CancellationToken cancellationToken)
     {
         var models = await _catalog.GetAsync(cancellationToken: cancellationToken).ConfigureAwait(true);
 
-        Fill(ChatModelsSource, models.Where(m => m.Kind is FlmModelKind.Llm or FlmModelKind.Vlm));
-        Fill(AsrModelsSource, models.Where(m => m.IsSpeechRecognition));
-        Fill(EmbeddingModelsSource, models.Where(m => m.Kind == FlmModelKind.Embedding));
-        Fill(DecisionModelsSource, models.Where(m => m.Kind == FlmModelKind.Decision));
+        // flm serve can only load what is on disk; offering the rest would fail
+        // at start time with an error the picker itself could have prevented.
+        var installed = models.Where(m => m.IsInstalled).ToList();
+
+        var previousChat = ChatModel?.Tag;
+        Fill(ChatModelsSource, installed.Where(m => m.Kind is FlmModelKind.Llm or FlmModelKind.Vlm));
+        ChatModel = ChatModelsSource.FirstOrDefault(m => m.Tag == previousChat);
+
+        var previousAsr = AsrModel?.Tag;
+        Fill(AsrModelsSource, installed.Where(m => m.IsSpeechRecognition));
+        AsrModel = AsrModelsSource.FirstOrDefault(m => m.Tag == previousAsr);
+
+        var previousEmbedding = EmbeddingModel?.Tag;
+        Fill(EmbeddingModelsSource, installed.Where(m => m.Kind == FlmModelKind.Embedding));
+        EmbeddingModel = EmbeddingModelsSource.FirstOrDefault(m => m.Tag == previousEmbedding);
+
+        var previousDecision = DecisionModel?.Tag;
+        Fill(DecisionModelsSource, installed.Where(m => m.Kind == FlmModelKind.Decision));
+        DecisionModel = DecisionModelsSource.FirstOrDefault(m => m.Tag == previousDecision);
 
         static void Fill(ObservableCollection<FlmModel> target, IEnumerable<FlmModel> source)
         {
@@ -287,8 +305,17 @@ public sealed partial class ServerViewModel : PageViewModel
             return;
         }
 
-        _notifications.Success($"健康检查通过（HTTP {health.StatusCode}）",
-            health.Model is null ? "当前无已加载对话模型" : $"已加载 {health.Model}");
+        if (!health.IsReady)
+        {
+            _notifications.Error($"服务返回 HTTP {health.StatusCode}", "进程在监听端口，但尚未就绪");
+            return;
+        }
+
+        _notifications.Success(
+            health.Version is { Length: > 0 } version
+                ? $"服务在线（FLM v{version}）"
+                : "服务在线",
+            $"已应答 /v1/version（HTTP {health.StatusCode}）");
     }
 
     [RelayCommand]
@@ -362,8 +389,8 @@ public sealed partial class ServerViewModel : PageViewModel
         new("POST", "/v1/responses", "Responses API"),
         new("POST", "/v1/messages", "Anthropic 协议"),
         new("GET", "/v1/models", "模型清单"),
-        new("GET", "/v1/flm/devices", "设备负载"),
-        new("GET", "/health", "健康检查"),
+        new("GET", "/api/npu/status", "NPU 状态"),
+        new("GET", "/v1/version", "版本与探活"),
         new("GET", "/api/ps", "驻留模型"),
     ];
 }

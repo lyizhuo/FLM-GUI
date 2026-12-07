@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.Input;
 using FlmConsole.App.Services;
 using FlmConsole.App.Theme;
 using FlmConsole.Core.Cli;
+using FlmConsole.Core.Server;
 using FlmConsole.Core.Update;
 using Microsoft.Extensions.Logging;
 
@@ -18,6 +19,7 @@ public sealed partial class SettingsViewModel : PageViewModel
     private readonly IThemeService _theme;
     private readonly INotificationService _notifications;
     private readonly IFlmCli _cli;
+    private readonly IFlmServerHost _serverHost;
     private readonly IAppSettingsStore _settingsStore;
     private readonly INpuValidationCache _validation;
     private readonly AppSettings _settings;
@@ -28,6 +30,7 @@ public sealed partial class SettingsViewModel : PageViewModel
         IThemeService theme,
         INotificationService notifications,
         IFlmCli cli,
+        IFlmServerHost serverHost,
         IAppSettingsStore settingsStore,
         INpuValidationCache validation,
         ILogger<SettingsViewModel> logger)
@@ -36,6 +39,7 @@ public sealed partial class SettingsViewModel : PageViewModel
         _theme = theme;
         _notifications = notifications;
         _cli = cli;
+        _serverHost = serverHost;
         _settingsStore = settingsStore;
         _validation = validation;
         _settings = settingsStore.Load();
@@ -44,6 +48,42 @@ public sealed partial class SettingsViewModel : PageViewModel
         // Bring the switches in line with what is persisted.
         IsDarkTheme = _settings.ThemeDark;
         MinimizeToTray = _settings.MinimizeToTray;
+        UseModelScope = _settings.UseModelScope;
+        CheckForUpdatesOnStart = _settings.CheckForUpdatesOnStart;
+        StopServerBeforeUpdate = _settings.StopServerBeforeUpdate;
+
+        // The title-bar button can change the theme too; keep this switch in
+        // sync without writing the setting back through the setter twice.
+        _theme.ThemeChanged += (_, appTheme) => IsDarkTheme = appTheme == AppTheme.Dark;
+    }
+
+    partial void OnIsDarkThemeChanged(bool value)
+    {
+        if ((_theme.Current == AppTheme.Dark) != value)
+        {
+            _theme.Apply(value ? AppTheme.Dark : AppTheme.Light);
+        }
+
+        _settings.ThemeDark = value;
+        _settingsStore.Save(_settings);
+    }
+
+    partial void OnUseModelScopeChanged(bool value)
+    {
+        _settings.UseModelScope = value;
+        _settingsStore.Save(_settings);
+    }
+
+    partial void OnCheckForUpdatesOnStartChanged(bool value)
+    {
+        _settings.CheckForUpdatesOnStart = value;
+        _settingsStore.Save(_settings);
+    }
+
+    partial void OnStopServerBeforeUpdateChanged(bool value)
+    {
+        _settings.StopServerBeforeUpdate = value;
+        _settingsStore.Save(_settings);
     }
 
     partial void OnMinimizeToTrayChanged(bool value)
@@ -93,12 +133,6 @@ public sealed partial class SettingsViewModel : PageViewModel
     private bool _useModelScope;
 
     [ObservableProperty]
-    private bool _verifyTls = true;
-
-    [ObservableProperty]
-    private bool _verifyHashes = true;
-
-    [ObservableProperty]
     private bool _isDarkTheme;
 
     /// <summary>Closing the window hides it to the tray; persisted immediately.</summary>
@@ -112,12 +146,6 @@ public sealed partial class SettingsViewModel : PageViewModel
     /// <summary>Stop the serve process before installing an update; persisted.</summary>
     [ObservableProperty]
     private bool _stopServerBeforeUpdate = true;
-
-    [ObservableProperty]
-    private bool _stopServerOnExit = true;
-
-    [ObservableProperty]
-    private bool _logContent;
 
     // ---------------------------------------------------------------- commands
 
@@ -173,6 +201,14 @@ public sealed partial class SettingsViewModel : PageViewModel
         IsInstalling = true;
         InstallProgress = 0;
 
+        // The installer cannot replace files a running server has open.
+        var wasRunning = _serverHost.State == ServerState.Running;
+        var runningSettings = _serverHost.CurrentSettings;
+        if (wasRunning && StopServerBeforeUpdate)
+        {
+            await _serverHost.StopAsync().ConfigureAwait(true);
+        }
+
         try
         {
             var progress = new Progress<double>(p => InstallProgress = p);
@@ -192,6 +228,13 @@ public sealed partial class SettingsViewModel : PageViewModel
         }
         finally
         {
+            if (wasRunning && StopServerBeforeUpdate && runningSettings is not null)
+            {
+                // Bring the user's server back with the same settings, even if
+                // the installer failed.
+                await _serverHost.StartAsync(runningSettings).ConfigureAwait(true);
+            }
+
             IsInstalling = false;
             InstallUpdateCommand.NotifyCanExecuteChanged();
         }

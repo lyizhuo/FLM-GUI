@@ -113,6 +113,11 @@ public sealed partial class TranscriptionViewModel : PageViewModel
 
     public ObservableCollection<TranscriptionHistoryRow> History { get; } = [];
 
+    /// <summary>
+    /// Set by the shell: hands the finished transcript to the chat page.
+    /// </summary>
+    public Action<string>? SendToChatRequested { get; set; }
+
     public IReadOnlyList<string> LanguageOptions { get; } =
     [
         "自动检测", "Chinese", "English", "Japanese", "Korean",
@@ -130,10 +135,12 @@ public sealed partial class TranscriptionViewModel : PageViewModel
         await LoadAsrModelsAsync(cancellationToken).ConfigureAwait(true);
     }
 
-    protected override Task OnReactivateAsync(CancellationToken cancellationToken)
+    protected override async Task OnReactivateAsync(CancellationToken cancellationToken)
     {
+        // Pick up a model downloaded since the last visit; the catalogue itself
+        // is cached, so this does not spawn flm list again.
+        await LoadAsrModelsAsync(cancellationToken).ConfigureAwait(true);
         UpdateCommands();
-        return Task.CompletedTask;
     }
 
     public void SyncServerState(ServerState state)
@@ -145,18 +152,23 @@ public sealed partial class TranscriptionViewModel : PageViewModel
     private async Task LoadAsrModelsAsync(CancellationToken cancellationToken)
     {
         // Shared catalogue: no process spawn, so opening this page is instant.
+        // Only installed models can be loaded by flm serve.
         var models = (await _catalog.GetAsync(cancellationToken: cancellationToken).ConfigureAwait(true))
-            .Where(m => m.IsSpeechRecognition)
+            .Where(m => m.IsInstalled && m.IsSpeechRecognition)
             .ToList();
 
+        var previous = SelectedModel?.Tag;
         AsrModels.Clear();
         foreach (var model in models)
         {
             AsrModels.Add(model);
         }
 
-        // Prefer a streaming-capable model so the richer path is the default.
-        SelectedModel = AsrModels.FirstOrDefault(m => m.SupportsStreamingTranscription) ?? AsrModels.FirstOrDefault();
+        // Keep the user's pick across reactivation; otherwise prefer a
+        // streaming-capable model so the richer path is the default.
+        SelectedModel = AsrModels.FirstOrDefault(m => m.Tag == previous)
+                        ?? AsrModels.FirstOrDefault(m => m.SupportsStreamingTranscription)
+                        ?? AsrModels.FirstOrDefault();
     }
 
     partial void OnSelectedModelChanged(FlmModel? value)
@@ -347,6 +359,17 @@ public sealed partial class TranscriptionViewModel : PageViewModel
 
     [RelayCommand]
     private void CancelTranscription() => _transcriptionCts?.Cancel();
+
+    [RelayCommand]
+    private void SendToChat()
+    {
+        if (!HasResult || string.IsNullOrWhiteSpace(Transcript))
+        {
+            return;
+        }
+
+        SendToChatRequested?.Invoke(Transcript);
+    }
 
     [RelayCommand]
     private void CopyTranscript()

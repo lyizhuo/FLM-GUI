@@ -159,6 +159,7 @@ public sealed partial class ModelsViewModel : PageViewModel
     private readonly IFlmServerHost _serverHost;
     private readonly INotificationService _notifications;
     private readonly IModelPathService _modelPath;
+    private readonly IAppSettingsStore _settingsStore;
     private readonly ILogger<ModelsViewModel> _logger;
 
     private IReadOnlyList<FlmModel> _allModels = [];
@@ -171,6 +172,7 @@ public sealed partial class ModelsViewModel : PageViewModel
         IFlmServerHost serverHost,
         INotificationService notifications,
         IModelPathService modelPath,
+        IAppSettingsStore settingsStore,
         ILogger<ModelsViewModel> logger)
     {
         _catalog = catalog;
@@ -179,6 +181,7 @@ public sealed partial class ModelsViewModel : PageViewModel
         _downloads = downloads;
         _notifications = notifications;
         _modelPath = modelPath;
+        _settingsStore = settingsStore;
         _logger = logger;
 
         _searchDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(220) };
@@ -331,7 +334,8 @@ public sealed partial class ModelsViewModel : PageViewModel
 
         try
         {
-            var ok = await _downloads.DownloadAsync(card.Tag).ConfigureAwait(true);
+            var useModelScope = _settingsStore.Load().UseModelScope;
+            var ok = await _downloads.DownloadAsync(card.Tag, useModelScope: useModelScope).ConfigureAwait(true);
             if (ok)
             {
                 card.JustInstalled = true;

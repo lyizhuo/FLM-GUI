@@ -11,7 +11,7 @@
 - 上游：[ROCm/FastFlowLM](https://github.com/ROCm/FastFlowLM)
 - 本机已验证版本：**v1.0.14**
 - 平台：Windows 11（aie2p NPU）
-- 当前状态：**原型已定稿，WPF 代码约完成 85%，未发布**
+- 当前状态：**功能完成，已出 Release 包（0.1.0），尚未配置应用自更新源**
 
 ---
 
@@ -23,13 +23,16 @@
 
 | 事实 | 依据 |
 |---|---|
-| **`POST /api/pull` 是空壳**，恒返回错误 | `rest_handler.cpp:1874` |
+| **`POST /api/pull` 是空壳**，恒返回错误 | `rest_handler.cpp:1391` |
 | 下载**只能**通过 `flm pull` 子进程 | 同上，无 HTTP 替代 |
 | **v1.0.14 没有 `/health` 端点**（文档写了，实际 404） | 实测 curl |
-| 探活要用 **`/v1/version`** | 实测，所有版本都有 |
+| 探活要用 **`/v1/version`** | 实测，所有版本都有；客户端已改 |
+| **v1.0.14 没有 `/v1/flm/devices`**（利用率接口是假事实） | 实测 404 + 二进制里无此路径 |
+| 设备读数只有 **`GET /api/npu/status`**：`npu_available` + `active_requests`，**没有利用率** | 实测 + `server.cpp:1122` |
+| 流式对话要带 **`stream_options.include_usage=true`**，否则最后一帧无 usage | 实测 |
 | **`?installed=true` 和 `installed` 字段都不实现** | 实测，返回全量且无该字段 |
 | 安装状态**只能**从 `flm list --json` 取 | 唯一可靠来源 |
-| 流式转写**只对 R2T2 生效** | `rest_handler.cpp:3348` 的 `dynamic_cast<Qwen3_ASR*>` |
+| 流式转写**只对 R2T2 生效** | `rest_handler.cpp` 的 `dynamic_cast<Qwen3_ASR*>` |
 | Whisper 带 `realtime-transcription` 标签但**不支持流式** | 目录标签骗人，以源码为准 |
 | `stop` 和 `logit_bias` 被**静默忽略** | `request_parameters.md:256` |
 | `FLM_MODEL_PATH` 指**父目录**，FLM 自己拼 `models` | 实测：指 `.flm` 能找到模型，指 `.flm\models` 找不到 |
@@ -84,7 +87,7 @@ FLM-GUI/
 │  ├─ index.html
 │  ├─ app.css
 │  ├─ app.js
-│  └─ catalog.gen.js     ← 24 条真实模型数据
+│  └─ catalog.gen.js     ← 78 条真实模型数据
 │
 ├─ src/
 │  ├─ FlmConsole.Core/   ← 无 UI 依赖，可单测
@@ -104,9 +107,12 @@ FLM-GUI/
 │     ├─ Theme/          双主题调色板 + 全部控件样式
 │     └─ Rendering/      离屏快照渲染器
 │
+├─ scripts/publish.ps1   ← Release 自包含单文件发布 + zip
+├─ packaging/README.txt  ← 发布包内说明（@VERSION@ 由脚本替换）
+│
 └─ tests/
    ├─ FlmConsole.Tests/   62 个（含真实 flm.exe 集成测试）
-   └─ FlmConsole.UiTests/ 26 个（ViewModel 行为 + 真实转写 E2E）
+   └─ FlmConsole.UiTests/ 33 个（VM 行为 + 真实对话/转写 E2E）
 ```
 
 ---
@@ -116,7 +122,9 @@ FLM-GUI/
 ### 总览
 - **启动控制面板在首位**：按类型列槽位，选完一键启动（可操作性优先于展示）
 - 监控卡：NPU/iGPU/内存三视图切换，带 sparkline
-- 侧栏底部只放紧凑 chip（`Strix Halo · NPU x%`），不放完整监控 —— 232px 太窄画不了曲线
+- **v1.0.14 的现实**：没有利用率接口，NPU 卡显示「可用/占用 + 活动请求」，
+  不要伪造 0%；GPU/内存系列在拿到真实读数前显示「设备读数不可用」
+- 侧栏底部只放紧凑 chip，不放完整监控 —— 232px 太窄画不了曲线
 
 ### 模型库
 - 卡片宽度**自适应**（`AutoFillPanel`，CSS `repeat(auto-fill, minmax(288px,1fr))` 语义）
@@ -186,14 +194,28 @@ src/FlmConsole.App/bin/Debug/net10.0-windows/FlmConsole.exe --render-snapshots /
 ### 7.2 测试
 
 ```bash
-dotnet test                                    # 全部 88 个
-dotnet test tests/FlmConsole.Tests             # 62 个，含真实 flm.exe
-dotnet test tests/FlmConsole.UiTests           # 26 个，含真实转写 E2E
+dotnet test FlmConsole.sln -m:1                 # 全部 95 个（62 Core + 33 UI）
+dotnet test tests/FlmConsole.Tests              # 62 个，含真实 flm.exe
+dotnet test tests/FlmConsole.UiTests            # 33 个，含真实对话/转写 E2E
 ```
 
-**xUnit 必须串行**：`xunit.runner.json` 里 `maxParallelThreads: 1`。并行会让 NPU 请求互相干扰，表现为"测试宿主崩溃"。
+**必须串行，而且要跨项目串行**：
+- `xunit.runner.json` 的 `maxParallelThreads: 1` 只管单个项目内部。
+- `dotnet test` 默认并行跑两个测试项目；Core 的 `flm validate` 和 UI 的
+  live-server 请求会同时碰 NPU，实测会把服务里的流式转写卡死。
+- 所以用 **`-m:1`**（或先跑 Core、再跑 UI）。
 
-**E2E 测试会跳过**：检测不到服务就 return。想跑真实转写要先启动服务并加载一个 ASR 模型（`flm serve -a <asr-tag>`，tag 取 `flm list` 里的 ASR 条目）。
+**E2E 测试会跳过**：检测不到服务就 return。想跑真实链路：
+
+```bash
+flm serve qwen3:0.6b -a r2t2:1.7b --port 52625 --quiet
+dotnet test tests/FlmConsole.UiTests
+```
+
+- 语音样本：`%TEMP%\FLM-src\.github\script\npu_test\assets\asr_eval\en-long-0.mp3`
+- 本机已装测试模型：`qwen3:0.6b`（对话）、`r2t2:1.7b`（流式 ASR）、
+  `whisper-v3:turbo`（非流式 ASR）
+- 测试期间**不要**同时跑别的 NPU 工具（`flm validate`、另一个 serve）。
 
 ### 7.3 不要用的方式
 
@@ -208,22 +230,27 @@ dotnet test tests/FlmConsole.UiTests           # 26 个，含真实转写 E2E
 - Core 层全部（CLI、HTTP、SSE、目录、下载、服务生命周期、路径、更新）
 - 7 个页面 VM + View
 - 无边框窗口 + DWM 圆角
-- 响应式卡片面板
+- 响应式卡片面板（1440/1100 离屏快照已看过：4 列 / 3 列都正常）
 - 折叠侧栏 + 托盘
-- Inter 字体内嵌
-- 88 个测试
+- Inter 字体内嵌 + 应用图标
+- 真实对话链路 E2E（qwen3:0.6b，流式 + usage 统计）
+- 真实 R2T2 流式转写 E2E（增量追加到最终文本）
+- 设备接口降级（`/api/npu/status`：可用状态 + 活动请求）
+- 设置项不再是假开关：主题、ModelScope、启动检查更新、更新前停服务
+- Release 自包含包 `artifacts/FLM-Console-0.1.0-win-x64.zip`（73.6 MB exe）
+- 95 个测试全绿（含真实对话/流式转写 E2E）
 
 ### 未完成
-1. **模型库页的自适应面板还没在实机视觉验收**（逻辑测过，像素没看过）
-2. **对话链路未测**（本机只有 whisper，没有对话模型。候选：`hy-mt3-flash:1.8b`，1.8 GB）
-3. **流式转写未真实跑过**（代码按源码实现对，需 R2T2，3.9 GB）
-4. **折叠侧栏的视觉未验收**（原因见 7.1 的警告）
-5. **FLM Console 自更新未实现**（缺发布源）
-6. **Release 构建/打包未做**（目前只有 Debug）
+1. **折叠侧栏的视觉未验收**（原因见 7.1 的警告；需要别的截图手段）
+2. **FLM Console 自更新未实现**（缺发布源；设置页明确写「仅本地构建」）
+3. **iGPU / 内存监视** 仍无真实数据源；当前显示「设备读数不可用」。
+   若要做，需要单独的 Windows 计数器实现，不能继续假装 FLM 有这接口。
+4. 发布包未签名（SmartScreen 会提示）
 
-### 未提交的改动
+### 工作区状态
 
-工作区有一批未提交修改（字体、圆角、共享目录、原型迭代）。`git status` 会看到。**先跑一遍 `dotnet build` + `dotnet test` 确认通过再提交。**
+本次修改已在分支 `lyizhuo/harlequin` 提交。**接手时先跑**
+`dotnet build` + `dotnet test FlmConsole.sln -m:1`。
 
 ---
 
@@ -233,7 +260,7 @@ dotnet test tests/FlmConsole.UiTests           # 26 个，含真实转写 E2E
 - 用户对"废话文字"零容忍。加任何说明性文案前想一想：用户不知道这个会怎样？
 - 改动涉及 FLM 行为时，**去 `src/` 和 `docs/` 里查证**，不要凭记忆或官方文档。
 - 提交信息用英文写清"为什么"，不用罗列改了哪些文件。
-- 提交前必须 `dotnet test` 全绿。
+- 提交前必须 `dotnet test FlmConsole.sln -m:1` 全绿（理由见 7.2）。
 
 ---
 

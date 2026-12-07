@@ -194,7 +194,7 @@ public interface IFlmServerHost : IAsyncDisposable
     event EventHandler<Cli.FlmOutputLine>? LogReceived;
 
     /// <summary>
-    /// Starts the server and waits until it answers <c>/health</c> or fails.
+    /// Starts the server and waits until it answers <c>/v1/version</c> or fails.
     /// </summary>
     Task<bool> StartAsync(ServeSettings settings, CancellationToken cancellationToken = default);
 
@@ -291,8 +291,9 @@ public sealed class FlmServerHost(
                 }
             };
 
-            // Two independent readiness signals: the banner and /health. Whichever
-            // comes first wins, so a slow banner does not block a working server.
+            // Two independent readiness signals: the banner and /v1/version.
+            // Whichever comes first wins, so a slow banner does not block a
+            // working server.
             var bannerTask = ready.Task;
             var healthTask = WaitForHealthAsync(settings, cancellationToken);
 

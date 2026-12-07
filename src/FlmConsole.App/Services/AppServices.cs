@@ -67,6 +67,15 @@ public sealed partial class AppSettings : ObservableObject
     public bool MinimizeToTray { get; set; } = true;
 
     public bool ThemeDark { get; set; }
+
+    /// <summary>Pull through ModelScope instead of HuggingFace.</summary>
+    public bool UseModelScope { get; set; }
+
+    /// <summary>Run a FLM Core update check in the background after launch.</summary>
+    public bool CheckForUpdatesOnStart { get; set; } = true;
+
+    /// <summary>Stop the local server while the FLM Core installer runs.</summary>
+    public bool StopServerBeforeUpdate { get; set; } = true;
 }
 
 public interface IAppSettingsStore

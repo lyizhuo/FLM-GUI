@@ -9,6 +9,7 @@
     <UseWPF>true</UseWPF>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Resources\app.ico</ApplicationIcon>
     <RootNamespace>FlmConsole.App</RootNamespace>
     <AssemblyName>FlmConsole</AssemblyName>
     <Version>0.1.0</Version>
@@ -36,6 +37,7 @@
     <Resource Include="Resources\Fonts\Inter-Medium.ttf" />
     <Resource Include="Resources\Fonts\Inter-SemiBold.ttf" />
     <Resource Include="Resources\Fonts\Inter-Bold.ttf" />
+    <Resource Include="Resources\app.ico" />
   </ItemGroup>
 
 </Project>

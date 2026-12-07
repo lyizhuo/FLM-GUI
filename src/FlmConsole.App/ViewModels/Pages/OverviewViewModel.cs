@@ -61,6 +61,13 @@ public sealed partial class OverviewViewModel(
     private string _npuPercentText = "—";
 
     [ObservableProperty]
+    private string _npuLabel = "NPU 负载";
+
+    /// <summary>False when FLM only reports NPU availability, not a percentage.</summary>
+    [ObservableProperty]
+    private bool _hasNpuUtilization;
+
+    [ObservableProperty]
     private double _npuPercent;
 
     [ObservableProperty]
@@ -102,6 +109,9 @@ public sealed partial class OverviewViewModel(
 
     protected override async Task OnReactivateAsync(CancellationToken cancellationToken)
     {
+        // The catalogue is cached, so a download completed on another page is
+        // picked up here without spawning flm list again.
+        await LoadModelsAsync(cancellationToken).ConfigureAwait(true);
         await LoadHardwareAsync(cancellationToken).ConfigureAwait(true);
         await RefreshLoadedAsync(cancellationToken).ConfigureAwait(true);
     }
@@ -202,6 +212,8 @@ public sealed partial class OverviewViewModel(
         if (npu?.UtilizationPercent is { } percent)
         {
             IsNpuAvailable = true;
+            HasNpuUtilization = true;
+            NpuLabel = "NPU 负载";
             NpuPercent = percent;
             NpuPercentText = $"{percent:0}%";
 
@@ -209,9 +221,22 @@ public sealed partial class OverviewViewModel(
             var queued = snapshot?.QueuedRequests ?? 0;
             NpuFootprint = $"共享内存 {sharedGb:0.0} GB · 队列 {queued}";
         }
+        else if (snapshot is { NpuAvailable: true })
+        {
+            // v1.0.14 has no utilization endpoint; availability and active
+            // requests are still real, so show those instead of a fake 0%.
+            IsNpuAvailable = true;
+            HasNpuUtilization = false;
+            NpuLabel = "NPU 状态";
+            NpuPercent = 0;
+            NpuPercentText = snapshot.ActiveRequests > 0 ? "占用" : "可用";
+            NpuFootprint = $"FLM 活动请求 {snapshot.ActiveRequests}";
+        }
         else
         {
             IsNpuAvailable = false;
+            HasNpuUtilization = false;
+            NpuLabel = "NPU 状态";
             NpuPercent = 0;
             NpuPercentText = "—";
             NpuFootprint = "设备读数不可用";
@@ -262,7 +287,7 @@ public sealed partial class OverviewViewModel(
     private bool _canStartService;
 
     [ObservableProperty]
-    private string _launchHint = "启动后可在本页直接对话或转写";
+    private string _launchHint = "选好模型，一键启动";
 
     /// <summary>True while the serve process is up; drives the launcher buttons.</summary>
     [ObservableProperty]
@@ -271,6 +296,7 @@ public sealed partial class OverviewViewModel(
     /// <summary>Rebuilds the slots from the shared catalogue.</summary>
     private void RebuildLaunchSlots()
     {
+        var previous = LaunchSlots.ToDictionary(s => s.Key, s => s.SelectedModel?.Tag);
         LaunchSlots.Clear();
 
         // Only types that have an installed model are worth a picker.
@@ -283,7 +309,22 @@ public sealed partial class OverviewViewModel(
             }
 
             var slot = new LaunchSlot(definition.Key, definition.Label, definition.Flag, definition.Hint);
-            slot.SetModels(models, preferFirst: definition.Key == "llm");
+            slot.SetModels(models, preferFirst: true);
+            slot.PropertyChanged += (_, args) =>
+            {
+                if (args.PropertyName == nameof(LaunchSlot.SelectedModel))
+                {
+                    UpdateCanStartService();
+                }
+            };
+
+            // Keep the user's pick across a reactivation; fall back to the
+            // first installed model if that tag is gone.
+            if (previous.TryGetValue(definition.Key, out var tag) && tag is { Length: > 0 })
+            {
+                slot.SelectedModel = models.FirstOrDefault(m => m.Tag == tag) ?? slot.SelectedModel;
+            }
+
             LaunchSlots.Add(slot);
         }
 
@@ -311,10 +352,13 @@ public sealed partial class OverviewViewModel(
             list => list.Where(m => m.Kind == FlmModelKind.Decision)),
     ];
 
-    private void UpdateCanStartService() =>
+    private void UpdateCanStartService()
+    {
         CanStartService = LaunchSlots.Any(s => s.SelectedModel is not null);
+        StartServiceCommand.NotifyCanExecuteChanged();
+    }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanStartService))]
     private async Task StartServiceAsync()
     {
         if (!CanStartService)

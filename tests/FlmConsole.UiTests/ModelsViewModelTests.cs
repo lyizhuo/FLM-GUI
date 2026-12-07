@@ -34,6 +34,7 @@ public class ModelsViewModelTests
             new NoServer(),
             new NullNotifications(),
             new ConstantPath(),
+            new MemorySettings(),
             NullLogger<ModelsViewModel>.Instance);
 
         return (vm, downloads);
@@ -337,6 +338,15 @@ public class ModelsViewModelTests
         public Task StopAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    private sealed class MemorySettings : IAppSettingsStore
+    {
+        public AppSettings Current { get; private set; } = new();
+
+        public AppSettings Load() => Current;
+
+        public void Save(AppSettings settings) => Current = settings;
     }
 
     private sealed class ConstantPath : IModelPathService

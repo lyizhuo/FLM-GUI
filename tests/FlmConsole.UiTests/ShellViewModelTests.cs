@@ -42,13 +42,13 @@ public class ShellViewModelTests
             new OverviewViewModel(client, catalog, validation, new NoServerHost(), new TempPath(),
                 new NoUpdates(), NullLogger<OverviewViewModel>.Instance),
             new ModelsViewModel(catalog, new NoDownloads(), client, new NoServerHost(), notifications, new TempPath(),
-                NullLogger<ModelsViewModel>.Instance),
+                new MemorySettings(), NullLogger<ModelsViewModel>.Instance),
             new TranscriptionViewModel(client, catalog, notifications, NullLogger<TranscriptionViewModel>.Instance),
             new ChatViewModel(client, catalog, notifications, NullLogger<ChatViewModel>.Instance),
             new ServerViewModel(new NoServerHost(), client, catalog, notifications, NullLogger<ServerViewModel>.Instance),
             new StorageViewModel(new TempPath(), cli, catalog, validation, notifications, NullLogger<StorageViewModel>.Instance),
             new SettingsViewModel(new NoUpdates(), new FixedTheme(), notifications, cli,
-                new MemorySettings(), validation, NullLogger<SettingsViewModel>.Instance),
+                new NoServerHost(), new MemorySettings(), validation, NullLogger<SettingsViewModel>.Instance),
             NullLogger<MainViewModel>.Instance);
     }
 
@@ -129,8 +129,8 @@ public class ShellViewModelTests
         var locator = new FlmLocator(NullLogger<FlmLocator>.Instance);
         var cli = new FlmCli(locator, NullLogger<FlmCli>.Instance);
         var validation = new NpuValidationCache(cli, NullLogger<NpuValidationCache>.Instance);
-        var vm = new SettingsViewModel(new NoUpdates(), new FixedTheme(), new QuietNotifications(), cli, store,
-            validation, NullLogger<SettingsViewModel>.Instance);
+        var vm = new SettingsViewModel(new NoUpdates(), new FixedTheme(), new QuietNotifications(), cli,
+            new NoServerHost(), store, validation, NullLogger<SettingsViewModel>.Instance);
 
         // Off by default in the fresh store, so flipping it must be visible there.
         vm.MinimizeToTray = false;
@@ -138,6 +138,36 @@ public class ShellViewModelTests
         Assert.False(store.Current.MinimizeToTray);
     }
 
+
+    [Fact]
+    public async Task Launcher_EnablesStartWhenSlotsHaveModels()
+    {
+        var shell = CreateShell();
+        await shell.InitializeAsync();
+
+        Assert.True(shell.Overview.LaunchSlots.Count > 0);
+        Assert.All(shell.Overview.LaunchSlots, slot => Assert.NotNull(slot.SelectedModel));
+        Assert.True(shell.Overview.CanStartService);
+        Assert.True(shell.Overview.StartServiceCommand.CanExecute(null),
+            "启动按钮应随槽位预选自动启用，而不是要求用户再点一次下拉框。");
+    }
+
+    [Fact]
+    public void DeviceFallback_ShowsNpuStatusInsteadOfAFakeZero()
+    {
+        var shell = CreateShell();
+
+        // What the v1.0.14 fallback returns: no utilization, but real
+        // availability and active-request count.
+        shell.Overview.ApplyDeviceSnapshot(new DeviceSnapshot(
+            [], null, AcceleratorBusy: false, QueuedRequests: 0,
+            NpuAvailable: true, ActiveRequests: 2));
+
+        Assert.Equal("NPU 状态", shell.Overview.NpuLabel);
+        Assert.Equal("占用", shell.Overview.NpuPercentText);
+        Assert.Equal("FLM 活动请求 2", shell.Overview.NpuFootprint);
+        Assert.False(shell.Overview.HasNpuUtilization);
+    }
 
     [Fact]
     public void PerfCard_StartsOnNpu()

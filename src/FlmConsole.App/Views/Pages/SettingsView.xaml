@@ -110,17 +110,12 @@
                     <StackPanel Margin="16,14">
                         <CheckBox Style="{StaticResource SwitchToggle}"
                                   IsChecked="{Binding IsDarkTheme}"
-                                  Command="{Binding ToggleThemeCommand}"
                                   Margin="0,0,0,11">
                             <TextBlock Text="深色主题" FontSize="12.5" Foreground="{DynamicResource TextBrush}" />
                         </CheckBox>
 
                         <CheckBox Style="{StaticResource SwitchToggle}" IsChecked="{Binding MinimizeToTray}" Margin="0,0,0,11">
                             <TextBlock Text="关闭窗口时最小化到托盘" FontSize="12.5" Foreground="{DynamicResource TextBrush}" />
-                        </CheckBox>
-
-                        <CheckBox Style="{StaticResource SwitchToggle}" IsChecked="{Binding StopServerOnExit}" Margin="0,0,0,11">
-                            <TextBlock Text="退出时停止 serve 进程" FontSize="12.5" Foreground="{DynamicResource TextBrush}" />
                         </CheckBox>
 
                         <Border Style="{StaticResource Divider}" Margin="0,0,0,11" />
@@ -130,15 +125,7 @@
                         </CheckBox>
                         <TextBlock Text="对应 flm pull --modelscope，国内网络更快"
                                    Style="{StaticResource FaintText}"
-                                   Margin="0,0,0,11" />
-
-                        <CheckBox Style="{StaticResource SwitchToggle}" IsChecked="{Binding VerifyTls}" Margin="0,0,0,11">
-                            <TextBlock Text="校验 TLS 证书" FontSize="12.5" Foreground="{DynamicResource TextBrush}" />
-                        </CheckBox>
-
-                        <CheckBox Style="{StaticResource SwitchToggle}" IsChecked="{Binding VerifyHashes}">
-                            <TextBlock Text="下载后校验 SHA-256" FontSize="12.5" Foreground="{DynamicResource TextBrush}" />
-                        </CheckBox>
+                                   Margin="0,0,0,0" />
                     </StackPanel>
                 </StackPanel>
             </Border>

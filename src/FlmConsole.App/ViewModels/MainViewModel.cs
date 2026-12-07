@@ -120,6 +120,20 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             }
         };
 
+        // “发送到对话” on the transcription page: put the text in the composer
+        // and switch pages so the user can review it before sending.
+        transcription.SendToChatRequested = text =>
+        {
+            var chat = Navigation.FirstOrDefault(n => n.Key == "chat");
+            if (chat is null)
+            {
+                return;
+            }
+
+            Chat.SetDraft(text);
+            _ = NavigateAsync(chat);
+        };
+
         _deviceTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         _deviceTimer.Tick += async (_, _) => await PollDevicesAsync().ConfigureAwait(true);
 
@@ -172,6 +186,13 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     [ObservableProperty]
     private double _npuPercent;
+
+    /// <summary>
+    /// Top-bar chip text. A percentage when FLM reports one, otherwise the
+    /// availability word — never "0%" for an unknown reading.
+    /// </summary>
+    [ObservableProperty]
+    private string _npuChipText = "—";
 
     [ObservableProperty]
     private bool _isNpuAvailable;
@@ -309,22 +330,39 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         {
             IsNpuAvailable = false;
             NpuPercent = 0;
+            NpuChipText = "—";
             ClearPerfReadings();
             return;
         }
 
         var snapshot = await _client.GetDevicesAsync(_lifetime.Token).ConfigureAwait(true);
-        var npu = snapshot?.Npu;
+        if (snapshot is null)
+        {
+            IsNpuAvailable = false;
+            NpuPercent = 0;
+            NpuChipText = "—";
+            ClearPerfReadings();
+            PerfValue = "—";
+            PerfSub = "设备读数不可用";
+            Overview.ApplyDeviceSnapshot(null);
+            return;
+        }
 
+        var npu = snapshot.Npu;
         if (npu?.UtilizationPercent is { } percent)
         {
             IsNpuAvailable = true;
             NpuPercent = percent;
+            NpuChipText = $"{percent:0}%";
         }
         else
         {
-            IsNpuAvailable = false;
+            // v1.0.14 reports availability, not a utilization percentage.
+            IsNpuAvailable = snapshot.NpuAvailable;
             NpuPercent = 0;
+            NpuChipText = snapshot.NpuAvailable
+                ? snapshot.ActiveRequests > 0 ? "占用" : "可用"
+                : "—";
         }
 
         Overview.ApplyDeviceSnapshot(snapshot);
@@ -406,6 +444,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     }
 
     private DeviceSnapshot? _lastSnapshot;
+    private bool _hasNpuUtilization;
 
     /// <summary>
     /// Records a device sample and refreshes the rail card. Called by the shell
@@ -420,21 +459,27 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
         _lastSnapshot = snapshot;
 
-        var npu = snapshot.Npu?.UtilizationPercent ?? 0;
-        var gpu = snapshot.Gpu?.UtilizationPercent ?? 0;
+        // Only record a series for a device FLM actually reported. Defaulting a
+        // missing reading to zero would draw a flat 0% line and claim the NPU
+        // is idle when the endpoint does not exist at all.
+        if (snapshot.Npu?.UtilizationPercent is { } npu)
+        {
+            Append(_npuSamples, npu);
+            _hasNpuUtilization = true;
+        }
+
+        if (snapshot.Gpu?.UtilizationPercent is { } gpu)
+        {
+            Append(_gpuSamples, gpu);
+        }
 
         // Memory has no percentage from FLM, only "available bytes"; express it
         // as used share of the machine's RAM so the card stays comparable.
-        var memUsed = EstimateMemoryUsedPercent(snapshot);
-
-        Append(_npuSamples, npu);
-        Append(_gpuSamples, gpu);
-        if (memUsed is { } used)
+        if (EstimateMemoryUsedPercent(snapshot) is { } used)
         {
             Append(_memSamples, used);
         }
 
-        HasPerfReadings = true;
         RenderPerfMetric();
 
         static void Append(List<double> series, double value)
@@ -498,16 +543,33 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             _ => "NPU 负载",
         };
 
-        var latest = samples.Count > 0 ? samples[^1] : 0;
-        PerfValue = $"{latest:0}%";
+        var latest = samples.Count > 0 ? samples[^1] : (double?)null;
+        PerfValue = latest is { } value ? $"{value:0}%" : "—";
 
-        PerfSub = PerfMetric switch
+        PerfSub = latest is not { } current
+            ? "设备读数不可用"
+            : PerfMetric switch
+            {
+                PerfMetric.Gpu => "含其他应用占用",
+                PerfMetric.Memory => $"可用 {(100 - current):0}%",
+                _ => $"本进程 {_lastSnapshot?.Npu?.OwnUtilizationPercent ?? current:0}%",
+            };
+
+        // FLM v1.0.14 only reports whether the NPU is available and how many
+        // requests it is running. Show that instead of inventing a percentage.
+        if (PerfMetric == PerfMetric.Npu
+            && !_hasNpuUtilization
+            && _lastSnapshot is { NpuAvailable: true } status)
         {
-            PerfMetric.Gpu => "含其他应用占用",
-            PerfMetric.Memory => $"可用 {(100 - latest):0}%",
-            _ => $"本进程 {_lastSnapshot?.Npu?.OwnUtilizationPercent ?? latest:0}%",
-        };
+            PerfLabel = "NPU 状态";
+            PerfValue = status.ActiveRequests > 0 ? "占用" : "空闲";
+            PerfSub = $"活动请求 {status.ActiveRequests}";
+            HasPerfReadings = false;
+            PerfHistory.Clear();
+            return;
+        }
 
+        HasPerfReadings = samples.Count > 1;
         PerfHistory.Clear();
         foreach (var sample in samples)
         {
@@ -522,6 +584,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         _memSamples.Clear();
         PerfHistory.Clear();
         _lastSnapshot = null;
+        _hasNpuUtilization = false;
         HasPerfReadings = false;
         PerfValue = "—";
         PerfSub = "未运行";

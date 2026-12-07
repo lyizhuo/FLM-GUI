@@ -61,6 +61,10 @@ public partial class App : Application
         MainWindow = window;
         window.Show();
 
+        // Opt-in background check; it must not delay first paint or fail the
+        // launch when GitHub is unreachable.
+        _ = CheckForUpdatesOnStartAsync(_services, settings);
+
         // The tray icon is created once the window exists so it can restore it.
         var tray = _services.GetRequiredService<ITrayService>();
 
@@ -92,6 +96,40 @@ public partial class App : Application
 
     /// <summary>Set once a real shutdown begins so Closing stops hiding.</summary>
     private bool _isShuttingDown;
+
+    /// <summary>
+    /// Runs the opt-in update check after the shell is on screen, then surfaces
+    /// a toast if GitHub has a newer FLM Core. Failures are silent: a missing
+    /// network must not turn into a startup error dialog.
+    /// </summary>
+    private static async Task CheckForUpdatesOnStartAsync(IServiceProvider services, Services.AppSettings settings)
+    {
+        if (!settings.CheckForUpdatesOnStart)
+        {
+            return;
+        }
+
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(3));
+            var updates = services.GetRequiredService<IUpdateService>();
+            var check = await updates.CheckAsync().ConfigureAwait(false);
+
+            if (!check.UpdateAvailable || check.Latest is not { } latest || Current is null)
+            {
+                return;
+            }
+
+            var notifications = services.GetRequiredService<INotificationService>();
+            await Current.Dispatcher.InvokeAsync(() => notifications.Warning(
+                $"FLM Core 有新版本 v{latest.Version}",
+                $"当前 v{check.InstalledVersion}，可在「设置」页更新"));
+        }
+        catch (Exception)
+        {
+            // Best effort only.
+        }
+    }
 
     /// <summary>
     /// Initialises the view models and writes page snapshots, then shuts down.

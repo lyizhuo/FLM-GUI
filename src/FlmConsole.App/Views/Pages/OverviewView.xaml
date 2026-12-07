@@ -177,9 +177,10 @@
                 <!-- npu -->
                 <Border Style="{StaticResource Card}" Margin="0,0,10,0" Padding="15,14">
                     <StackPanel>
-                        <TextBlock Text="NPU 负载" Style="{StaticResource FaintText}" />
+                        <TextBlock Text="{Binding NpuLabel}" Style="{StaticResource FaintText}" />
                         <TextBlock Text="{Binding NpuPercentText}" Style="{StaticResource StatValueText}" Margin="0,5,0,0" />
-                        <Border Height="4" CornerRadius="2" Background="{DynamicResource BorderSoftBrush}" Margin="0,8,0,0">
+                        <Border Height="4" CornerRadius="2" Background="{DynamicResource BorderSoftBrush}" Margin="0,8,0,0"
+                                Visibility="{Binding HasNpuUtilization, Converter={StaticResource BoolToVisibility}}">
                             <Border HorizontalAlignment="Left" CornerRadius="2" Background="{DynamicResource BlueBrush}">
                                 <Border.Width>
                                     <MultiBinding Converter="{StaticResource RatioToWidth}">
@@ -285,7 +286,21 @@
                                 <TextBlock Text="最近活动" Style="{StaticResource H2Text}" />
                             </Border>
                             <Border Background="{DynamicResource LogBgBrush}" CornerRadius="0,0,11,11">
-                                <Grid Height="170">
+                                <Grid>
+                                    <!-- An empty console does not need 170px of
+                                         black; collapse it until something is
+                                         actually written. -->
+                                    <Grid.Style>
+                                        <Style TargetType="Grid">
+                                            <Setter Property="Height" Value="170" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding RecentActivity.Count}" Value="0">
+                                                    <Setter Property="Height" Value="58" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Grid.Style>
+
                                     <TextBlock Text="暂无活动。启动服务后，日志会显示在这里。"
                                                Margin="12,10"
                                                FontFamily="{StaticResource MonoFont}"

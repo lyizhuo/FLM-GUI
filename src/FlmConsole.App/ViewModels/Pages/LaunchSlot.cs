@@ -56,8 +56,9 @@ public sealed partial class LaunchSlot : ObservableObject
     private FlmModel? _selectedModel;
 
     /// <summary>
-    /// Fills the picker. The chat slot preselects the first model so the common
-    /// case needs one click; other slots start at "do not load".
+    /// Fills the picker. A slot only exists when its type has an installed
+    /// model, so the first one is preselected; an empty picker would make the
+    /// start button look broken and force a pointless extra click.
     /// </summary>
     public void SetModels(IReadOnlyList<FlmModel> models, bool preferFirst)
     {
