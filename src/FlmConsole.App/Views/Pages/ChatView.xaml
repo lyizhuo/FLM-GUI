@@ -204,7 +204,7 @@
                                                         <Setter Property="BorderThickness" Value="1" />
                                                         <Style.Triggers>
                                                             <DataTrigger Binding="{Binding IsUser}" Value="True">
-                                                                <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+                                                                <Setter Property="Background" Value="{DynamicResource AccentButtonBrush}" />
                                                                 <Setter Property="BorderThickness" Value="0" />
                                                             </DataTrigger>
                                                         </Style.Triggers>
@@ -219,7 +219,7 @@
                                                             <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
                                                             <Style.Triggers>
                                                                 <DataTrigger Binding="{Binding IsUser}" Value="True">
-                                                                    <Setter Property="Foreground" Value="White" />
+                                                                    <Setter Property="Foreground" Value="{DynamicResource OnAccentButtonBrush}" />
                                                                 </DataTrigger>
                                                             </Style.Triggers>
                                                         </Style>

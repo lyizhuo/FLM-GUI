@@ -33,6 +33,17 @@ public partial class App : Application
         var settings = _services.GetRequiredService<IAppSettingsStore>().Load();
         theme.Apply(settings.ThemeDark ? AppTheme.Dark : AppTheme.Light);
 
+        // Headless snapshot runs may force either palette without touching the
+        // user's persisted theme: --render-snapshots <dir> --light|--dark.
+        if (e.Args.Contains("--light", StringComparer.OrdinalIgnoreCase))
+        {
+            theme.Apply(AppTheme.Light);
+        }
+        else if (e.Args.Contains("--dark", StringComparer.OrdinalIgnoreCase))
+        {
+            theme.Apply(AppTheme.Dark);
+        }
+
         // Headless mode: render the pages to PNG and exit without ever showing a
         // window. Used for layout verification without disturbing the desktop.
         if (e.Args.Length > 0 && e.Args[0] == "--render-snapshots")

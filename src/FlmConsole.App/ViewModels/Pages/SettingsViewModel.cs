@@ -25,6 +25,14 @@ public sealed partial class SettingsViewModel : PageViewModel
     private readonly AppSettings _settings;
     private readonly ILogger<SettingsViewModel> _logger;
 
+    /// <summary>
+    /// Suppresses persistence and theme application while the constructor
+    /// copies the stored values into the switches. App has already applied the
+    /// startup theme; re-applying it here would undo a forced snapshot palette
+    /// and cause several pointless settings writes before the window exists.
+    /// </summary>
+    private bool _initializing;
+
     public SettingsViewModel(
         IUpdateService updates,
         IThemeService theme,
@@ -46,11 +54,13 @@ public sealed partial class SettingsViewModel : PageViewModel
         _logger = logger;
 
         // Bring the switches in line with what is persisted.
+        _initializing = true;
         IsDarkTheme = _settings.ThemeDark;
         MinimizeToTray = _settings.MinimizeToTray;
         UseModelScope = _settings.UseModelScope;
         CheckForUpdatesOnStart = _settings.CheckForUpdatesOnStart;
         StopServerBeforeUpdate = _settings.StopServerBeforeUpdate;
+        _initializing = false;
 
         // The title-bar button can change the theme too; keep this switch in
         // sync without writing the setting back through the setter twice.
@@ -59,6 +69,11 @@ public sealed partial class SettingsViewModel : PageViewModel
 
     partial void OnIsDarkThemeChanged(bool value)
     {
+        if (_initializing)
+        {
+            return;
+        }
+
         if ((_theme.Current == AppTheme.Dark) != value)
         {
             _theme.Apply(value ? AppTheme.Dark : AppTheme.Light);
@@ -70,24 +85,44 @@ public sealed partial class SettingsViewModel : PageViewModel
 
     partial void OnUseModelScopeChanged(bool value)
     {
+        if (_initializing)
+        {
+            return;
+        }
+
         _settings.UseModelScope = value;
         _settingsStore.Save(_settings);
     }
 
     partial void OnCheckForUpdatesOnStartChanged(bool value)
     {
+        if (_initializing)
+        {
+            return;
+        }
+
         _settings.CheckForUpdatesOnStart = value;
         _settingsStore.Save(_settings);
     }
 
     partial void OnStopServerBeforeUpdateChanged(bool value)
     {
+        if (_initializing)
+        {
+            return;
+        }
+
         _settings.StopServerBeforeUpdate = value;
         _settingsStore.Save(_settings);
     }
 
     partial void OnMinimizeToTrayChanged(bool value)
     {
+        if (_initializing)
+        {
+            return;
+        }
+
         _settings.MinimizeToTray = value;
         _settingsStore.Save(_settings);
     }

@@ -13,18 +13,25 @@
     <Color x:Key="BorderStrongColor">#46433C</Color>
     <Color x:Key="BorderSoftColor">#2A2825</Color>
 
-    <!-- Text (softened from the prototype so footers stay legible) -->
-    <Color x:Key="TextColor">#E8E4DC</Color>
-    <Color x:Key="TextStrongColor">#F2EDE4</Color>
-    <Color x:Key="TextMutedColor">#A5A099</Color>
-    <Color x:Key="TextSoftColor">#8B8780</Color>
-    <Color x:Key="TextFaintColor">#726E67</Color>
+    <!-- Text: Magpie/WinUI primary is pure white; the old #726E67 faint tone
+         was only 3.5:1 on the panel surfaces. -->
+    <Color x:Key="TextColor">#FFFFFF</Color>
+    <Color x:Key="TextStrongColor">#FFFFFF</Color>
+    <Color x:Key="TextMutedColor">#CAC7C2</Color>
+    <Color x:Key="TextSoftColor">#ACA9A4</Color>
+    <Color x:Key="TextFaintColor">#999691</Color>
 
     <!-- Accent -->
     <Color x:Key="AccentColor">#D97A56</Color>
     <Color x:Key="AccentStrongColor">#E8896A</Color>
     <Color x:Key="AccentSoftColor">#3D2318</Color>
     <Color x:Key="AccentTintColor">#2E1A12</Color>
+
+    <!-- The light accent needs dark text on it in dark mode: white on
+         #D97A56 is only 3.1:1. -->
+    <Color x:Key="AccentButtonColor">#D97A56</Color>
+    <Color x:Key="AccentButtonHoverColor">#E8896A</Color>
+    <Color x:Key="OnAccentButtonColor">#1A1917</Color>
 
     <!-- Semantic -->
     <Color x:Key="GreenColor">#4CAF72</Color>
@@ -63,6 +70,9 @@
     <SolidColorBrush x:Key="AccentStrongBrush" Color="{StaticResource AccentStrongColor}" />
     <SolidColorBrush x:Key="AccentSoftBrush" Color="{StaticResource AccentSoftColor}" />
     <SolidColorBrush x:Key="AccentTintBrush" Color="{StaticResource AccentTintColor}" />
+    <SolidColorBrush x:Key="AccentButtonBrush" Color="{StaticResource AccentButtonColor}" />
+    <SolidColorBrush x:Key="AccentButtonHoverBrush" Color="{StaticResource AccentButtonHoverColor}" />
+    <SolidColorBrush x:Key="OnAccentButtonBrush" Color="{StaticResource OnAccentButtonColor}" />
 
     <SolidColorBrush x:Key="GreenBrush" Color="{StaticResource GreenColor}" />
     <SolidColorBrush x:Key="GreenBgBrush" Color="{StaticResource GreenBgColor}" />
@@ -82,7 +92,7 @@
 
     <SolidColorBrush x:Key="LogBgBrush" Color="#131210" />
     <SolidColorBrush x:Key="LogTextBrush" Color="#D8D3C4" />
-    <SolidColorBrush x:Key="LogDimBrush" Color="#857F70" />
+    <SolidColorBrush x:Key="LogDimBrush" Color="#9A9484" />
     <SolidColorBrush x:Key="LogGreenBrush" Color="#7FD39B" />
     <SolidColorBrush x:Key="LogYellowBrush" Color="#E2C169" />
     <SolidColorBrush x:Key="LogRedBrush" Color="#E88480" />

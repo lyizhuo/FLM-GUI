@@ -13,18 +13,26 @@
     <Color x:Key="BorderStrongColor">#C9D0DA</Color>
     <Color x:Key="BorderSoftColor">#EDF0F4</Color>
 
-    <!-- Text -->
-    <Color x:Key="TextColor">#1A1916</Color>
-    <Color x:Key="TextStrongColor">#0D0C0A</Color>
-    <Color x:Key="TextMutedColor">#74716B</Color>
-    <Color x:Key="TextSoftColor">#989590</Color>
-    <Color x:Key="TextFaintColor">#B3B0A8</Color>
+    <!-- Text: follows the Magpie/WinUI text-fill hierarchy. Secondary tones
+         are kept above 4.5:1 on every light surface so 10-11px hints stay
+         readable; the old #989590/#B3B0A8 pair was 2.8/2.1:1. -->
+    <Color x:Key="TextColor">#1D1C1B</Color>
+    <Color x:Key="TextStrongColor">#000000</Color>
+    <Color x:Key="TextMutedColor">#5F5D59</Color>
+    <Color x:Key="TextSoftColor">#6C6964</Color>
+    <Color x:Key="TextFaintColor">#706D68</Color>
 
     <!-- Accent -->
     <Color x:Key="AccentColor">#C96442</Color>
-    <Color x:Key="AccentStrongColor">#B45A3B</Color>
+    <Color x:Key="AccentStrongColor">#9E4A2F</Color>
     <Color x:Key="AccentSoftColor">#F5D8CB</Color>
     <Color x:Key="AccentTintColor">#FBEEE5</Color>
+
+    <!-- Filled primary buttons: white text needs a darker accent than the
+         decorative accent colour, otherwise it is only 3.9:1. -->
+    <Color x:Key="AccentButtonColor">#B45A3B</Color>
+    <Color x:Key="AccentButtonHoverColor">#9E4A2F</Color>
+    <Color x:Key="OnAccentButtonColor">#FFFFFF</Color>
 
     <!-- Semantic -->
     <Color x:Key="GreenColor">#1F7A3A</Color>
@@ -39,7 +47,7 @@
     <Color x:Key="RedColor">#9C2A25</Color>
     <Color x:Key="RedBgColor">#FDECEA</Color>
     <Color x:Key="RedBorderColor">#F5C6C2</Color>
-    <Color x:Key="AmberColor">#B26200</Color>
+    <Color x:Key="AmberColor">#9C5800</Color>
     <Color x:Key="AmberBgColor">#FFF3E0</Color>
     <Color x:Key="AmberBorderColor">#F2DDB8</Color>
 
@@ -64,6 +72,9 @@
     <SolidColorBrush x:Key="AccentStrongBrush" Color="{StaticResource AccentStrongColor}" />
     <SolidColorBrush x:Key="AccentSoftBrush" Color="{StaticResource AccentSoftColor}" />
     <SolidColorBrush x:Key="AccentTintBrush" Color="{StaticResource AccentTintColor}" />
+    <SolidColorBrush x:Key="AccentButtonBrush" Color="{StaticResource AccentButtonColor}" />
+    <SolidColorBrush x:Key="AccentButtonHoverBrush" Color="{StaticResource AccentButtonHoverColor}" />
+    <SolidColorBrush x:Key="OnAccentButtonBrush" Color="{StaticResource OnAccentButtonColor}" />
 
     <SolidColorBrush x:Key="GreenBrush" Color="{StaticResource GreenColor}" />
     <SolidColorBrush x:Key="GreenBgBrush" Color="{StaticResource GreenBgColor}" />
@@ -84,7 +95,7 @@
     <!-- Terminal surface for log panes (dark in both themes) -->
     <SolidColorBrush x:Key="LogBgBrush" Color="#16150F" />
     <SolidColorBrush x:Key="LogTextBrush" Color="#D8D3C4" />
-    <SolidColorBrush x:Key="LogDimBrush" Color="#857F70" />
+    <SolidColorBrush x:Key="LogDimBrush" Color="#9A9484" />
     <SolidColorBrush x:Key="LogGreenBrush" Color="#7FD39B" />
     <SolidColorBrush x:Key="LogYellowBrush" Color="#E2C169" />
     <SolidColorBrush x:Key="LogRedBrush" Color="#E88480" />

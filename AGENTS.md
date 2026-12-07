@@ -11,7 +11,7 @@
 - 上游：[ROCm/FastFlowLM](https://github.com/ROCm/FastFlowLM)
 - 本机已验证版本：**v1.0.14**
 - 平台：Windows 11（aie2p NPU）
-- 当前状态：**功能完成，已出 Release 包（0.1.4），尚未配置应用自更新源**
+- 当前状态：**功能完成，已出 Release 包（0.1.5），尚未配置应用自更新源**
 
 ---
 
@@ -112,7 +112,7 @@ FLM-GUI/
 │
 └─ tests/
    ├─ FlmConsole.Tests/   62 个（含真实 flm.exe 集成测试）
-   └─ FlmConsole.UiTests/ 45 个（VM 行为、窗口尺寸、托盘菜单位置、导出 + 真实对话/转写 E2E）
+   └─ FlmConsole.UiTests/ 51 个（VM 行为、窗口尺寸、托盘菜单、配色对比度、导出 + 真实对话/转写 E2E）
 ```
 
 ---
@@ -161,14 +161,17 @@ FLM-GUI/
 3. **窗口尺寸不能写死超过屏幕**。默认 1100×720 DIP，按当前工作区收缩；
    记住上次正常大小，但恢复时若放不下就退回默认。参考 Magpie 的
    `MainWindow::_CreateWindow`：默认 980×690，超出工作区就按 80% 等比缩。
-4. **不要没信息量的装饰文字**。以下都被用户点名删过：
+4. **文字对比度按 Magpie/WinUI 来**：主文字接近纯黑/纯白，次级文字必须
+   ≥ 4.5:1（WCAG AA）。不要再回到淡灰提示（旧 faint 在浅色只有 2.1:1、
+   深色只有 3.5:1）。实心主按钮的 `on-accent` 也必须 ≥ 4.5:1。
+5. **不要没信息量的装饰文字**。以下都被用户点名删过：
    - 首页"启动后可直接在首页对话…无需再进服务页"
    - 设置页"两者可以各自升级"
    - 语音转写页顶部 API 说明横幅
    - 侧栏"Strix Halo / aie2p · NPU 可用"（改成了实时 NPU 值）
-5. **卡片不要大片空白**，内容要和卡片高度匹配
-6. **布局要主次分明**，像上面用户给的监控卡参考图：大数字 + 次要对比 + 曲线
-7. **不要给用户假选项**。比如"预发布通道"——查了 FLM 最近 5 个 release 全是稳定版，所以删掉了
+6. **卡片不要大片空白**，内容要和卡片高度匹配
+7. **布局要主次分明**，像上面用户给的监控卡参考图：大数字 + 次要对比 + 曲线
+8. **不要给用户假选项**。比如"预发布通道"——查了 FLM 最近 5 个 release 全是稳定版，所以删掉了
 
 ---
 
@@ -197,19 +200,22 @@ FLM-GUI/
 ### 7.1 离屏快照（主要手段）
 
 ```bash
-src/FlmConsole.App/bin/Debug/net10.0-windows/FlmConsole.exe --render-snapshots /tmp/snaps
+src/FlmConsole.App/bin/Debug/net10.0-windows/FlmConsole.exe --render-snapshots /tmp/snaps --light
+src/FlmConsole.App/bin/Debug/net10.0-windows/FlmConsole.exe --render-snapshots /tmp/snaps-dark --dark
 ```
 
 渲染 7 页 × 2 宽度 = 14 张 PNG，**不弹窗口、不抢焦点**，跑完自动退出。
+`--light` / `--dark` 可以强制某一套调色板，不修改用户保存的主题设置；
+改配色时两套都要各渲染一遍看对比度。
 
 > ⚠️ **不要试图扩展它渲染整个 shell（含侧栏/标题栏）**。试过，失败：`Window` 在 `Show()` 前不构建视觉树，把 `Content` 摘下来会切断 NameScope 和 DataContext 继承，所有绑定解析为空，PNG 显示错误状态。这个尝试已经回滚，别再重来。
 
 ### 7.2 测试
 
 ```bash
-dotnet test FlmConsole.sln -m:1                 # 全部 107 个（62 Core + 45 UI）
+dotnet test FlmConsole.sln -m:1                 # 全部 113 个（62 Core + 51 UI）
 dotnet test tests/FlmConsole.Tests              # 62 个，含真实 flm.exe
-dotnet test tests/FlmConsole.UiTests            # 45 个，含真实对话/转写 E2E
+dotnet test tests/FlmConsole.UiTests            # 51 个，含真实对话/转写 E2E
 ```
 
 **必须串行，而且要跨项目串行**：
@@ -250,12 +256,14 @@ dotnet test tests/FlmConsole.UiTests
 - 真实 R2T2 流式转写 E2E（增量追加到最终文本）
 - 设备接口降级（`/api/npu/status`：可用状态 + 活动请求）
 - 设置项不再是假开关：主题、ModelScope、启动检查更新、更新前停服务
-- Release 自包含包 `artifacts/FLM-Console-0.1.4-win-x64.zip`（73.6 MB exe）
-- 107 个测试全绿（含真实对话/流式转写 E2E）
+- Release 自包含包 `artifacts/FLM-Console-0.1.5-win-x64.zip`（73.6 MB exe）
+- 113 个测试全绿（含真实对话/流式转写 E2E）
 - 默认窗口 1100×720 DIP，按工作区收缩并记住上次大小
 - 语音转写可设置输出目录：导出直接写盘、重名自动编号；路径持久化
 - 模型库切页缓存 + 分批加载；loading/empty 占位；切回实测 27ms
 - 托盘右键菜单改为在任务栏上方右对齐，不再弹到屏幕右下角
+- 明暗两套文字调色重做（Magpie/WinUI 风格），所有可读文字 ≥ 4.5:1；
+  主按钮/用户气泡的 on-accent 文字也按主题选黑或白；原型同步
 
 ### 未完成
 1. **折叠侧栏的视觉未验收**（原因见 7.1 的警告；需要别的截图手段）
@@ -297,5 +305,6 @@ dotnet test tests/FlmConsole.UiTests
 | 默认窗口尺寸 | `App/Controls/WindowSizing.cs`（工作区收缩 + 记忆大小） |
 | 所有控件样式 | `App/Theme/Styles.xaml` |
 | 配色 | `App/Theme/Palette.Light.xaml` / `Palette.Dark.xaml` |
+| 对比度回归 | `tests/FlmConsole.UiTests/PaletteContrastTests.cs`（≥4.5:1） |
 | 卡片自适应 | `App/Controls/AutoFillPanel.cs` |
 | 原型设计依据 | `RESEARCH.md`（完整接口调研） |
