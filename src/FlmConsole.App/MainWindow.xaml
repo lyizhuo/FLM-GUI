@@ -10,15 +10,15 @@
         mc:Ignorable="d"
         Title="FLM Console"
         Icon="/Resources/app.ico"
-        Width="1240"
-        Height="820"
+        Width="1100"
+        Height="720"
         MinWidth="900"
         MinHeight="600"
         Background="{DynamicResource BgBrush}"
         FontFamily="{StaticResource UiFont}"
         FontSize="13.5"
         TextOptions.TextFormattingMode="Display"
-        WindowStartupLocation="CenterScreen">
+        WindowStartupLocation="Manual">
 
     <Window.Resources>
         <!-- Caption buttons: flat, hover-highlighted, no border. -->

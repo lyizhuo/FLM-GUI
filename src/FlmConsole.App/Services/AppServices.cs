@@ -66,6 +66,14 @@ public sealed partial class AppSettings : ObservableObject
     /// <summary>Closing the window hides it to the tray instead of exiting.</summary>
     public bool MinimizeToTray { get; set; } = true;
 
+    /// <summary>
+    /// Last normal window size in DIPs. Zero means the built-in default; a
+    /// stored size larger than the current work area is ignored on startup.
+    /// </summary>
+    public double WindowWidth { get; set; }
+
+    public double WindowHeight { get; set; }
+
     public bool ThemeDark { get; set; }
 
     /// <summary>Pull through ModelScope instead of HuggingFace.</summary>

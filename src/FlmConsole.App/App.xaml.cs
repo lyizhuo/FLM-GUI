@@ -58,7 +58,15 @@ public partial class App : Application
             }
         };
 
+        // Fit before showing: the old fixed 1240x820 size was larger than a
+        // 1280x800 desktop once DPI scaling was taken into account.
+        Controls.WindowSizing.Apply(window, settings.WindowWidth, settings.WindowHeight);
+
         MainWindow = window;
+
+        // Closing fires even when minimize-to-tray cancels it; storing the
+        // size there means a later tray exit has a valid value to keep.
+        window.Closing += (_, _) => SaveWindowSize(window);
         window.Show();
 
         // Opt-in background check; it must not delay first paint or fail the
@@ -96,6 +104,37 @@ public partial class App : Application
 
     /// <summary>Set once a real shutdown begins so Closing stops hiding.</summary>
     private bool _isShuttingDown;
+
+    /// <summary>
+    /// Stores the normal (not maximized) window size so the next launch can
+    /// restore it. The startup path still validates it against the work area.
+    /// </summary>
+    private void SaveWindowSize(Window window)
+    {
+        if (_services is null)
+        {
+            return;
+        }
+
+        var bounds = window.RestoreBounds;
+        if (bounds.Width <= 0 || bounds.Height <= 0)
+        {
+            return;
+        }
+
+        var store = _services.GetService<IAppSettingsStore>();
+        if (store is null)
+        {
+            return;
+        }
+
+        // Reload first: the settings page may have saved newer preferences than
+        // the snapshot loaded at startup.
+        var settings = store.Load();
+        settings.WindowWidth = bounds.Width;
+        settings.WindowHeight = bounds.Height;
+        store.Save(settings);
+    }
 
     /// <summary>
     /// Runs the opt-in update check after the shell is on screen, then surfaces
@@ -226,6 +265,11 @@ public partial class App : Application
 
     protected override async void OnExit(ExitEventArgs e)
     {
+        if (MainWindow is { } window)
+        {
+            SaveWindowSize(window);
+        }
+
         if (_services is not null)
         {
             // Stop the child process before the app exits; a server left running
