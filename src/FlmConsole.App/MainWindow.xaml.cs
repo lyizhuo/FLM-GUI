@@ -25,6 +25,15 @@ public partial class MainWindow : Window
 
     private void OnClose(object sender, RoutedEventArgs e) => Close();
 
+    /// <summary>Cycles the rail card between NPU, iGPU and memory.</summary>
+    private void OnCyclePerfMetric(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (DataContext is ViewModels.MainViewModel vm)
+        {
+            vm.CyclePerfMetricCommand.Execute(null);
+        }
+    }
+
     /// <summary>
     /// Keeps the edge radius off when maximised, so the window does not show
     /// rounded corners floating over the desktop.
@@ -36,8 +45,9 @@ public partial class MainWindow : Window
             return;
         }
 
+        // The system owns the corner shape; only the inner edge line changes so a
+        // maximised window does not show a border against the screen edge.
         var maximized = WindowState == WindowState.Maximized;
-        RootSurface.CornerRadius = maximized ? new CornerRadius(0) : new CornerRadius(8);
         RootSurface.BorderThickness = maximized ? new Thickness(0) : new Thickness(1);
 
         // A maximized borderless window overhangs the work area by the resize

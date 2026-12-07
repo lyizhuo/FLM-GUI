@@ -34,19 +34,19 @@ public sealed partial class TranscriptionViewModel : PageViewModel
         [".wav", ".mp3", ".flac", ".ogg", ".m4a", ".opus", ".wma", ".aac"];
 
     private readonly IFlmServerClient _client;
-    private readonly IFlmCli _cli;
+    private readonly IModelCatalog _catalog;
     private readonly INotificationService _notifications;
     private readonly ILogger<TranscriptionViewModel> _logger;
     private CancellationTokenSource? _transcriptionCts;
 
     public TranscriptionViewModel(
         IFlmServerClient client,
-        IFlmCli cli,
+        IModelCatalog catalog,
         INotificationService notifications,
         ILogger<TranscriptionViewModel> logger)
     {
         _client = client;
-        _cli = cli;
+        _catalog = catalog;
         _notifications = notifications;
         _logger = logger;
     }
@@ -144,15 +144,8 @@ public sealed partial class TranscriptionViewModel : PageViewModel
 
     private async Task LoadAsrModelsAsync(CancellationToken cancellationToken)
     {
-        var result = await _cli.RunAsync(["list", "--json", "--filter", "installed"], TimeSpan.FromMinutes(2), cancellationToken)
-            .ConfigureAwait(true);
-
-        if (!result.Succeeded)
-        {
-            return;
-        }
-
-        var models = FlmModelParser.ParseList(result.StandardOutput)
+        // Shared catalogue: no process spawn, so opening this page is instant.
+        var models = (await _catalog.GetAsync(cancellationToken: cancellationToken).ConfigureAwait(true))
             .Where(m => m.IsSpeechRecognition)
             .ToList();
 

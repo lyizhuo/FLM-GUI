@@ -174,9 +174,11 @@ public class TranscriptionEndToEndTests
         var cli = new FlmCli(locator, NullLogger<FlmCli>.Instance);
         var client = new FlmServerClient(CreateClient());
 
+        var catalog = new FlmConsole.App.Services.ModelCatalog(
+            cli, NullLogger<FlmConsole.App.Services.ModelCatalog>.Instance);
         var vm = new TranscriptionViewModel(
             client,
-            cli,
+            catalog,
             new SilentNotifications(),
             NullLogger<TranscriptionViewModel>.Instance);
 

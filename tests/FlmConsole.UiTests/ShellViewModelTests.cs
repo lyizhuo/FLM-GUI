@@ -25,6 +25,8 @@ public class ShellViewModelTests
         var notifications = new QuietNotifications();
         var locator = new FlmLocator(NullLogger<FlmLocator>.Instance);
         var cli = new FlmCli(locator, NullLogger<FlmCli>.Instance);
+        var catalog = new ModelCatalog(cli, NullLogger<ModelCatalog>.Instance);
+        var validation = new NpuValidationCache(cli, NullLogger<NpuValidationCache>.Instance);
         var client = new FlmServerClient(new HttpClient
         {
             BaseAddress = new Uri("http://127.0.0.1:52625"),
@@ -37,16 +39,16 @@ public class ShellViewModelTests
             client,
             new NoDownloads(),
             new TempPath(),
-            new OverviewViewModel(client, cli, new TempPath(),
+            new OverviewViewModel(client, catalog, validation, new NoServerHost(), new TempPath(),
                 new NoUpdates(), NullLogger<OverviewViewModel>.Instance),
-            new ModelsViewModel(cli, new NoDownloads(), notifications, new TempPath(),
+            new ModelsViewModel(catalog, new NoDownloads(), client, new NoServerHost(), notifications, new TempPath(),
                 NullLogger<ModelsViewModel>.Instance),
-            new TranscriptionViewModel(client, cli, notifications, NullLogger<TranscriptionViewModel>.Instance),
-            new ChatViewModel(client, cli, notifications, NullLogger<ChatViewModel>.Instance),
-            new ServerViewModel(new NoServerHost(), client, cli, notifications, NullLogger<ServerViewModel>.Instance),
-            new StorageViewModel(new TempPath(), cli, notifications, NullLogger<StorageViewModel>.Instance),
+            new TranscriptionViewModel(client, catalog, notifications, NullLogger<TranscriptionViewModel>.Instance),
+            new ChatViewModel(client, catalog, notifications, NullLogger<ChatViewModel>.Instance),
+            new ServerViewModel(new NoServerHost(), client, catalog, notifications, NullLogger<ServerViewModel>.Instance),
+            new StorageViewModel(new TempPath(), cli, catalog, validation, notifications, NullLogger<StorageViewModel>.Instance),
             new SettingsViewModel(new NoUpdates(), new FixedTheme(), notifications, cli,
-                new MemorySettings(), NullLogger<SettingsViewModel>.Instance),
+                new MemorySettings(), validation, NullLogger<SettingsViewModel>.Instance),
             NullLogger<MainViewModel>.Instance);
     }
 
@@ -126,13 +128,55 @@ public class ShellViewModelTests
         var store = new MemorySettings();
         var locator = new FlmLocator(NullLogger<FlmLocator>.Instance);
         var cli = new FlmCli(locator, NullLogger<FlmCli>.Instance);
+        var validation = new NpuValidationCache(cli, NullLogger<NpuValidationCache>.Instance);
         var vm = new SettingsViewModel(new NoUpdates(), new FixedTheme(), new QuietNotifications(), cli, store,
-            NullLogger<SettingsViewModel>.Instance);
+            validation, NullLogger<SettingsViewModel>.Instance);
 
         // Off by default in the fresh store, so flipping it must be visible there.
         vm.MinimizeToTray = false;
         Assert.False(store.SaveCount == 0);
         Assert.False(store.Current.MinimizeToTray);
+    }
+
+
+    [Fact]
+    public void PerfCard_StartsOnNpu()
+    {
+        var shell = CreateShell();
+
+        Assert.Equal(PerfMetric.Npu, shell.PerfMetric);
+        Assert.Equal("NPU 负载", shell.PerfLabel);
+        Assert.Equal("—", shell.PerfValue);
+        Assert.False(shell.HasPerfReadings);
+    }
+
+    [Fact]
+    public void PerfCard_CyclesThroughAllMetrics()
+    {
+        var shell = CreateShell();
+
+        shell.CyclePerfMetricCommand.Execute(null);
+        Assert.Equal(PerfMetric.Gpu, shell.PerfMetric);
+        Assert.Equal("iGPU 负载", shell.PerfLabel);
+
+        shell.CyclePerfMetricCommand.Execute(null);
+        Assert.Equal(PerfMetric.Memory, shell.PerfMetric);
+        Assert.Equal("内存占用", shell.PerfLabel);
+
+        shell.CyclePerfMetricCommand.Execute(null);
+        Assert.Equal(PerfMetric.Npu, shell.PerfMetric);
+        Assert.Equal("NPU 负载", shell.PerfLabel);
+    }
+
+    [Fact]
+    public void PerfCard_NoReadingsWhenServerStopped()
+    {
+        var shell = CreateShell();
+
+        // The poller is what feeds readings; with the host stopped it clears.
+        Assert.False(shell.HasPerfReadings);
+        Assert.Equal("未运行", shell.PerfSub);
+        Assert.Empty(shell.PerfHistory);
     }
 
     // ---- test doubles ----

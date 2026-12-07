@@ -3,6 +3,8 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:pages="clr-namespace:FlmConsole.App.ViewModels.Pages"
+             xmlns:controls="clr-namespace:FlmConsole.App.Controls"
              mc:Ignorable="d"
              d:DesignHeight="800" d:DesignWidth="1100">
 
@@ -11,10 +13,111 @@
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
+            <!-- ============================================ launcher -->
+            <Border Grid.Row="0" Style="{StaticResource Card}" Margin="0,0,0,14">
+                <StackPanel>
+                    <Border Padding="16,13" BorderBrush="{DynamicResource BorderSoftBrush}" BorderThickness="0,0,0,1">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <Ellipse Grid.Column="0" Width="8" Height="8" VerticalAlignment="Center">
+                                <Ellipse.Style>
+                                    <Style TargetType="Ellipse">
+                                        <Setter Property="Fill" Value="{DynamicResource TextFaintBrush}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsServerUp}" Value="True">
+                                                <Setter Property="Fill" Value="{DynamicResource GreenBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Ellipse.Style>
+                            </Ellipse>
+
+                            <StackPanel Grid.Column="1" Margin="9,0,0,0" VerticalAlignment="Center">
+                                <TextBlock FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextStrongBrush}">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Text" Value="服务未运行" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsServerUp}" Value="True">
+                                                    <Setter Property="Text" Value="服务运行中" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding IsStartingService}" Value="True">
+                                                    <Setter Property="Text" Value="正在启动…" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                                <TextBlock Text="{Binding LaunchHint}" Style="{StaticResource FaintText}" Margin="0,2,0,0" />
+                            </StackPanel>
+
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button Style="{StaticResource PrimaryButton}"
+                                        Command="{Binding StartServiceCommand}"
+                                        Margin="0,0,6,0"
+                                        Visibility="{Binding IsServerUp, Converter={StaticResource InverseBoolToVisibility}}">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="&#xE768;" FontFamily="Segoe MDL2 Assets" FontSize="11" VerticalAlignment="Center" />
+                                        <TextBlock Text="启动服务" Margin="6,0,0,0" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+
+                                <Button Style="{StaticResource DangerButton}"
+                                        Content="停止"
+                                        Command="{Binding StopServiceCommand}"
+                                        Margin="0,0,6,0"
+                                        Visibility="{Binding IsServerUp, Converter={StaticResource BoolToVisibility}}" />
+
+                                <Button Style="{StaticResource GhostButton}"
+                                        Content="详细配置"
+                                        Command="{Binding OpenServerPageCommand}" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <ItemsControl ItemsSource="{Binding LaunchSlots}" Margin="16,13,16,15">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <!-- Launchers appear only for installed types, so the
+                                     row is packed rather than a fixed four-cell grid. -->
+                                <controls:AutoFillPanel MinItemWidth="200" Gap="10" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate DataType="{x:Type pages:LaunchSlot}">
+                                <StackPanel Margin="0,0,10,0" HorizontalAlignment="Stretch">
+                                    <TextBlock Text="{Binding Label}" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
+                                    <ComboBox Style="{StaticResource SelectInput}"
+                                              ItemContainerStyle="{StaticResource SelectItem}"
+                                              ItemsSource="{Binding Models}"
+                                              SelectedItem="{Binding SelectedModel}">
+                                        <ComboBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <StackPanel Orientation="Horizontal">
+                                                    <TextBlock Text="{Binding Tag}" FontFamily="{StaticResource MonoFont}" FontSize="11.5" />
+                                                    <TextBlock Text="{Binding Parameters}" Margin="6,0,0,0" FontSize="10.5" Foreground="{DynamicResource TextFaintBrush}" />
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </ComboBox.ItemTemplate>
+                                    </ComboBox>
+                                    <TextBlock Text="{Binding Hint}" Style="{StaticResource FaintText}" Margin="0,3,0,0" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+
             <!-- ============================================ stat cards -->
-            <UniformGrid Grid.Row="0" Columns="4" Margin="0,0,0,16">
+            <UniformGrid Grid.Row="1" Columns="4" Margin="0,0,0,16">
                 <!-- installed -->
                 <Border Style="{StaticResource Card}" Margin="0,0,10,0" Padding="15,14">
                     <StackPanel>
@@ -115,7 +218,7 @@
             </UniformGrid>
 
             <!-- ============================================ content -->
-            <Grid Grid.Row="1">
+            <Grid Grid.Row="2">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="330" />

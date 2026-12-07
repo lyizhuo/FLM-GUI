@@ -113,26 +113,13 @@
   }
 
   function seedLogs() {
-    const overview = [
-      '<span class="g">[FLM]</span> WebServer started on port 52625 with 4 I/O threads',
-      '<span class="dim">[LOG]</span> POST /v1/chat/completions <span class="dim">(412 bytes)</span>',
-      '<span class="dim">[LOG]</span> POST /v1/audio/transcriptions <span class="dim">(5.2 MB)</span>',
-      '<span class="g">[FLM]</span> Model qwen3.5:4b loaded <span class="dim">(NPU, ctx 32768)</span>',
-      '<span class="y">[FLM]</span> Decode 61.4 tok/s · prefill 2001 tok/s',
-    ];
+    // Nothing has happened yet: an empty log is the honest state, and the
+    // activity panel explains itself.
     const box = $('#overviewLog');
-    if (box) { box.innerHTML = ''; overview.forEach(l => logLine(box, l)); }
+    if (box) { box.innerHTML = ''; }
 
-    const srv = [
-      '<span class="g">[FLM]</span> WebServer started on port 52625 with 4 I/O threads',
-      '<span class="dim">[LOG]</span> GET /v1/models <span class="dim">→ 200</span>',
-      '<span class="dim">[LOG]</span> GET /health <span class="dim">→ 200</span>',
-      '<span class="b">[FLM]</span> ASR sidecar ready: ' + whisperTag(),
-      '<span class="dim">[LOG]</span> POST /v1/audio/transcriptions <span class="dim">→ 200 (5.2 MB)</span>',
-      '<span class="m">[FLM]</span> prefix cache: hit 1,284 tokens <span class="dim">(saved 0.4s)</span>',
-    ];
     const sbox = $('#serverLog');
-    if (sbox) { sbox.innerHTML = ''; srv.forEach(l => logLine(sbox, l)); }
+    if (sbox) { sbox.innerHTML = ''; }
   }
 
   // --------------------------------------------------------- navigation
@@ -192,13 +179,170 @@
     toast('info', state.theme === 'dark' ? '已切换到深色主题' : '已切换到浅色主题');
   });
 
+  // --------------------------------------------------------- overview: launch control
+
+  // The dashboard launch panel mirrors what 'flm serve' would run, so the user
+  // can pick a model and start it without leaving the first page.
+  // FLM keeps one model resident per type and lets several types run at once,
+  // so the launcher offers a slot per type instead of a fixed "chat + speech"
+  // pair. Translation and chat models are both LLM kind and therefore share a
+  // slot, which a two-dropdown design could not express.
+  // FLM has exactly four types (asr / llm / embedding / decision). A vision
+  // model is an llm-kind model with image capability, not a separate slot, so
+  // LLM and VLM share one picker.
+  const LAUNCH_SLOTS = [
+    { kind: 'llm', label: '对话', hint: '含视觉与翻译模型', flag: 'model' },
+    { kind: 'asr', label: '语音转写', hint: 'Whisper、R2T2', flag: '-a' },
+    { kind: 'embed', label: '向量嵌入', hint: '/v1/embeddings', flag: '-e' },
+    { kind: 'decision', label: '决策', hint: 'd3，System One', flag: '--decision' },
+  ];
+
+  function launchSlotModels(kind) {
+    // fold vlm into llm: same NPU slot, same 'flm serve' positional argument
+    const kinds = kind === 'llm' ? ['llm', 'vlm'] : [kind];
+    return catalog.filter(m => m.installed && kinds.includes(m.type));
+  }
+
+  function initLaunch() {
+    const container = $('#launchSlots');
+    if (!container) return;
+
+    // Only offer slots that have an installed model: an empty dropdown per type
+    // would be noise.
+    const slots = LAUNCH_SLOTS.filter(slot => launchSlotModels(slot.kind).length > 0);
+
+    container.innerHTML = slots.map(slot => {
+      const models = launchSlotModels(slot.kind);
+      return '<div class="launch__slot">' +
+        '<div class="launch__slot-label">' + slot.label + '</div>' +
+        '<select class="select" data-slot="' + slot.kind + '">' +
+          '<option value="">不加载</option>' +
+          models.map(m => '<option value="' + m.tag + '">' + m.tag +
+            '  ·  ' + m.params + '</option>').join('') +
+        '</select>' +
+        '<div class="launch__slot-hint">' + slot.hint + '</div>' +
+      '</div>';
+    }).join('');
+
+    if (!slots.length) {
+      container.innerHTML =
+        '<div class="launch__empty">没有已安装的模型。请先去 <b>模型库</b> 下载。</div>';
+    }
+
+    renderLaunchState();
+  }
+
+  let launchState = 'stopped';   // stopped | starting | running
+
+  function renderLaunchState() {
+    const dot = $('#launchDot');
+    const title = $('#launchTitle');
+    const sub = $('#launchSub');
+    const startBtn = $('#launchBtn');
+    const stopBtn = $('#launchStopBtn');
+    const endpoint = $('#launchEndpoint');
+    if (!title) return;
+
+    dot.className = 'launch__dot';
+    if (launchState === 'running') {
+      dot.classList.add('is-running');
+      title.textContent = '服务运行中';
+      const chosen = selectedSlots();
+      sub.textContent = chosen.length
+        ? '已加载 ' + chosen.map(c => c.tag).join(' · ')
+        : '未预加载模型，按请求按需加载';
+      startBtn.style.display = 'none';
+      stopBtn.style.display = '';
+
+    } else if (launchState === 'starting') {
+      dot.classList.add('is-starting');
+      title.textContent = '正在启动…';
+      sub.textContent = '加载模型到 NPU，通常需要几秒';
+      startBtn.style.display = 'none';
+      stopBtn.style.display = 'none';
+
+    } else {
+      title.textContent = '服务未运行';
+      sub.textContent = '选一个模型，直接在首页启动';
+      startBtn.style.display = '';
+      stopBtn.style.display = 'none';
+
+    }
+
+    // Resident models follow the server state.
+    renderLoaded();
+    renderMonitor();
+
+    if (launchState !== 'running') {
+      const qv = $('#statNpuQuick');
+      const qm = $('#npuMeterQuick');
+      const qf = $('#npuFootQuick');
+      if (qv) qv.textContent = '—';
+      if (qm) qm.style.width = '0%';
+      if (qf) qf.textContent = '启动服务后可读取';
+    }
+
+  }
+
+  function startLaunch() {
+    if (launchState !== 'stopped') return;
+    launchState = 'starting';
+    renderLaunchState();
+    logLine('#serverLog', '<span class="m">[GUI]</span> 启动：<span class="mono">' + buildLaunchCommand() + '</span>');
+
+    setTimeout(() => {
+      launchState = 'running';
+      renderLaunchState();
+      toast('ok', '服务已启动', buildLaunchCommand());
+      logLine('#serverLog', '<span class="g">[FLM]</span> WebServer started on port 52625');
+      logLine('#overviewLog', '<span class="g">[FLM]</span> WebServer started on port 52625');
+      logLine('#overviewLog', '<span class="g">[FLM]</span> Model loaded <span class="dim">(NPU)</span>');
+    }, 1600);
+  }
+
+  function stopLaunch() {
+    if (launchState !== 'running') return;
+    launchState = 'stopped';
+    renderLaunchState();
+    toast('warn', '服务已停止');
+    logLine('#serverLog', '<span class="r">[FLM]</span> server stopped');
+  }
+
+  function selectedSlots() {
+    const out = [];
+    document.querySelectorAll('#launchSlots select').forEach(sel => {
+      const tag = sel.value;
+      if (!tag) return;
+      const kind = sel.dataset.slot;
+      const slot = LAUNCH_SLOTS.find(s => s.kind === kind);
+      out.push({ kind, tag, flag: slot ? slot.flag : 'model' });
+    });
+    return out;
+  }
+
+  function buildLaunchCommand() {
+    const chosen = selectedSlots();
+    // The LLM/VLM tags are positional in 'flm serve', the others take a flag.
+    const positional = chosen.filter(c => c.flag === 'model').map(c => c.tag);
+    let cmd = 'flm serve';
+    if (positional.length) cmd += ' ' + positional[0];
+    chosen.filter(c => c.flag !== 'model').forEach(c => { cmd += ' ' + c.flag + ' ' + c.tag; });
+    return cmd;
+  }
+
+  document.addEventListener('DOMContentLoaded', () => {});
+
   // --------------------------------------------------------- overview: loaded models
 
   function renderLoaded() {
     const box = $('#loadedList');
     if (!box) return;
+
+    // Nothing is resident until the server is up.
+    const visible = launchState === 'running' ? loaded : [];
+
     box.innerHTML = '';
-    loaded.forEach(item => {
+    visible.forEach(item => {
       const row = document.createElement('div');
       row.className = 'list-row';
 
@@ -220,8 +364,8 @@
         '<button class="btn btn--sm btn--ghost" data-unload="' + item.tag + '">卸载</button>';
       box.appendChild(row);
     });
-    if (!loaded.length) {
-      box.innerHTML = '<div class="empty"><b>NPU 上暂无模型</b><span>启动服务模式后模型会被加载</span></div>';
+    if (!visible.length) {
+      box.innerHTML = '<div class="empty"><b>NPU 上暂无模型</b><span>启动服务后模型会被加载</span></div>';
     }
   }
 
@@ -304,6 +448,9 @@
 
       const dl = state.downloads.find(d => d.tag === m.tag);
 
+      // One shape for every model: the primary action is download or load, and
+      // details is always the secondary. Model kinds no longer get their own
+      // button layout, which used to put details first for ASR.
       let actions = '';
       if (dl) {
         actions =
@@ -312,18 +459,10 @@
             '<div class="hint num" style="margin-top:3px">' + dl.progress.toFixed(0) + '% · ' + dl.done + ' / ' + dl.total + '</div>' +
           '</div>' +
           '<button class="btn btn--sm btn--ghost" data-cancel="' + m.tag + '">取消</button>';
-      } else if (m.type === 'asr' || m.type === 'embed' || m.type === 'decision') {
-        actions = m.installed
-          ? '<button class="btn btn--sm" data-details="' + m.tag + '">详情</button>' +
-            (m.type === 'asr' ? '<button class="btn btn--sm btn--primary" data-goto="asr">转写</button>' : '') +
-            '<button class="btn btn--sm btn--ghost" data-remove="' + m.tag + '">删除</button>'
-          : '<button class="btn btn--sm btn--primary" data-pull="' + m.tag + '">下载</button>' +
-            '<button class="btn btn--sm btn--ghost" data-details="' + m.tag + '">详情</button>';
       } else if (m.installed) {
         actions =
           '<button class="btn btn--sm btn--primary" data-load="' + m.tag + '">加载</button>' +
-          '<button class="btn btn--sm" data-details="' + m.tag + '">详情</button>' +
-          '<button class="btn btn--sm btn--ghost" data-remove="' + m.tag + '">删除</button>';
+          '<button class="btn btn--sm" data-details="' + m.tag + '">详情</button>';
       } else {
         actions =
           '<button class="btn btn--sm btn--primary" data-pull="' + m.tag + '">下载</button>' +
@@ -1378,8 +1517,7 @@
     setTimeout(() => {
       btn.disabled = false;
       btn.innerHTML = orig;
-      const at = $('#updateCheckedAt');
-      if (at) at.textContent = '已安装 · 检测时间 刚刚';
+
       toast('warn', '发现新版本 v1.0.15', '当前 v1.0.14，点击「更新到 v1.0.15」升级');
     }, 1000);
   });
@@ -1409,29 +1547,142 @@
     const el = $('#statInstalled');
     if (el) el.innerHTML = inst + '<small>/ ' + catalog.length + '</small>';
     const meter = el && el.parentElement.querySelector('.meter > i');
-    if (meter) meter.style.width = Math.round(inst / catalog.length * 100) + '%';
+    if (meter) meter.style.width = Math.max(2, Math.round(inst / catalog.length * 100)) + '%';
     $('#nav-model-count').textContent = catalog.length;
     $('#cntInstalled').textContent = inst;
     $('#cntNotInstalled').textContent = catalog.length - inst;
   }
 
   // gentle NPU load jitter so the dashboard feels alive
+  // --------------------------------------------------------- hardware monitor
+
+  // Readings exist only while the server runs; before that the card says so
+  // instead of showing invented numbers.
+  const MONITORS = {
+    npu: { label: 'NPU 负载' },
+    gpu: { label: 'iGPU 负载' },
+    mem: { label: '内存占用' },
+  };
+  const MONITOR_ORDER = ['npu', 'gpu', 'mem'];
+
+  let monitorMetric = 'npu';
+  const monitorHistory = { npu: [], gpu: [], mem: [] };
+  const MONITOR_POINTS = 28;
+
+  function selectMonitor(metric) {
+    monitorMetric = metric;
+    renderMonitor();
+  }
+
+  function cycleMonitor() {
+    const idx = MONITOR_ORDER.indexOf(monitorMetric);
+    selectMonitor(MONITOR_ORDER[(idx + 1) % MONITOR_ORDER.length]);
+  }
+
+  function pushSample(metric, value) {
+    const series = monitorHistory[metric];
+    series.push(value);
+    while (series.length > MONITOR_POINTS) series.shift();
+  }
+
+  function renderMonitor() {
+    const card = $('#perfCard');
+    const label = $('#perfLabel');
+    const value = $('#perfValue');
+    const sub = $('#perfSub');
+    const line = $('#perfSparkLine');
+    if (!card || !value) return;
+
+    label.textContent = MONITORS[monitorMetric].label;
+
+    if (launchState !== 'running') {
+      card.classList.remove('is-live');
+      value.textContent = '—';
+      sub.textContent = '服务未运行';
+      line.setAttribute('d', '');
+      return;
+    }
+
+    card.classList.add('is-live');
+    const series = monitorHistory[monitorMetric];
+    const latest = series.length ? series[series.length - 1] : 0;
+
+    if (monitorMetric === 'mem') {
+      value.innerHTML = latest + '<small>%</small>';
+      sub.textContent = '可用 ' + (100 - latest) + '%';
+    } else if (monitorMetric === 'gpu') {
+      value.innerHTML = latest + '<small>%</small>';
+      sub.textContent = '含其他应用占用';
+    } else {
+      value.innerHTML = latest + '<small>%</small>';
+      sub.textContent = '本进程同样 ' + latest + '%';
+    }
+
+    // Sparkline across the card width.
+    const w = 190, h = 30;
+    if (series.length < 2) {
+      line.setAttribute('d', '');
+      return;
+    }
+
+    const points = series.map((v, i) => {
+      const x = (i / (MONITOR_POINTS - 1)) * w;
+      const y = h - (Math.min(v, 100) / 100) * (h - 2) - 1;
+      return x.toFixed(1) + ',' + y.toFixed(1);
+    });
+
+    line.setAttribute('d', 'M' + points.join(' L'));
+  }
+
   function startNpuTicker() {
     setInterval(() => {
       if (state.view !== 'overview') return;
+      // Device readings only exist while the server is running.
+      if (launchState !== 'running') return;
+
       const pct = 8 + Math.round(Math.random() * 26);
-      const v = $('#statNpu');
-      const m = $('#npuMeter');
-      if (v) v.innerHTML = pct + '<small>%</small>';
-      if (m) m.style.width = pct + '%';
-    }, 3200);
+
+      // The dashboard keeps a plain readout next to the sidebar's card.
+      const quickValue = $('#statNpuQuick');
+      const quickMeter = $('#npuMeterQuick');
+      const quickFoot = $('#npuFootQuick');
+      if (quickValue) quickValue.innerHTML = pct + '<small>%</small>';
+      if (quickMeter) quickMeter.style.width = pct + '%';
+      if (quickFoot) quickFoot.textContent = '解码 61.4 tok/s · 队列 0';
+
+      // Seed every series so switching tabs shows history immediately.
+      pushSample('npu', pct);
+      pushSample('gpu', 4 + Math.round(Math.random() * 12));
+      pushSample('mem', 38 + Math.round(Math.random() * 18));
+      renderMonitor();
+    }, 2200);
   }
 
   // --------------------------------------------------------- boot
 
   function boot() {
+    // Launch panel controls: start/stop plus the detail shortcut.
+    const launchBtn = $('#launchBtn');
+    if (launchBtn) launchBtn.addEventListener('click', startLaunch);
+
+    const stopBtn = $('#launchStopBtn');
+    if (stopBtn) stopBtn.addEventListener('click', stopLaunch);
+
+    $$('.monitor__tab').forEach(tab => {
+      tab.addEventListener('click', () => selectMonitor(tab.dataset.metric));
+    });
+
+    const perfCard = $('#perfCard');
+    if (perfCard) perfCard.addEventListener('click', cycleMonitor);
+
+    const advancedBtn = $('#launchAdvanced');
+    if (advancedBtn) advancedBtn.addEventListener('click', () => go('server'));
+
+    selectMonitor('npu');
     seedLogs();
+    initLaunch();
     renderLoaded();
+    updateStats();
     buildLabChips();
     renderModels();
     updateStats();

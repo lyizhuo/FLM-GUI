@@ -163,6 +163,14 @@ public sealed class AutoFillPanel : Panel
         var columns = (int)Math.Floor((availableWidth + gap) / (min + gap));
         columns = Math.Max(1, columns);
 
+        // Never use more columns than there are children: an empty trailing cell
+        // would make the visible items stretch past their natural width.
+        var count = InternalChildren.Count;
+        if (count > 0)
+        {
+            columns = Math.Min(columns, count);
+        }
+
         var itemWidth = (availableWidth - gap * (columns - 1)) / columns;
         return (columns, Math.Max(min, itemWidth));
     }

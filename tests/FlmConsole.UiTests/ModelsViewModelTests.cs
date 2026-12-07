@@ -1,3 +1,5 @@
+using System.Net.Http;
+using FlmConsole.Core.Http;
 using System.IO;
 using FlmConsole.Core.Models;
 using FlmConsole.App.Services;
@@ -23,9 +25,13 @@ public class ModelsViewModelTests
         var locator = new FlmLocator(NullLogger<FlmLocator>.Instance);
         var cli = new FlmCli(locator, NullLogger<FlmCli>.Instance);
         var downloads = new RecordingDownloads();
+        var catalog = new FlmConsole.App.Services.ModelCatalog(
+            cli, NullLogger<FlmConsole.App.Services.ModelCatalog>.Instance);
         var vm = new ModelsViewModel(
-            cli,
+            catalog,
             downloads,
+            new FlmServerClient(new HttpClient { BaseAddress = new Uri("http://127.0.0.1:52625") }),
+            new NoServer(),
             new NullNotifications(),
             new ConstantPath(),
             NullLogger<ModelsViewModel>.Instance);
@@ -303,6 +309,34 @@ public class ModelsViewModelTests
         public void Error(string title, string? detail = null)
         {
         }
+    }
+
+    private sealed class NoServer : FlmConsole.Core.Server.IFlmServerHost
+    {
+        public FlmConsole.Core.Server.ServerState State => FlmConsole.Core.Server.ServerState.Stopped;
+
+        public IReadOnlyList<string> Arguments => [];
+
+        public FlmConsole.Core.Server.ServeSettings? CurrentSettings => null;
+
+        public event EventHandler<FlmConsole.Core.Server.ServerState>? StateChanged
+        {
+            add { }
+            remove { }
+        }
+
+        public event EventHandler<FlmConsole.Core.Cli.FlmOutputLine>? LogReceived
+        {
+            add { }
+            remove { }
+        }
+
+        public Task<bool> StartAsync(FlmConsole.Core.Server.ServeSettings settings,
+            CancellationToken cancellationToken = default) => Task.FromResult(false);
+
+        public Task StopAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
     private sealed class ConstantPath : IModelPathService

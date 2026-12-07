@@ -109,6 +109,17 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             }
         }
 
+        // The launcher's "详细配置" jumps to the server page; resolve the rail
+        // item lazily because Navigation is filled below.
+        overview.NavigateToServer = () =>
+        {
+            var server = Navigation.FirstOrDefault(n => n.Key == "server");
+            if (server is not null)
+            {
+                _ = NavigateAsync(server);
+            }
+        };
+
         _deviceTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         _deviceTimer.Tick += async (_, _) => await PollDevicesAsync().ConfigureAwait(true);
 
@@ -164,6 +175,40 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     [ObservableProperty]
     private bool _isNpuAvailable;
+
+    /// <summary>
+    /// Which reading the rail's performance card shows. Clicking the card
+    /// cycles NPU -> iGPU -> memory, as a 64px-tall card cannot host tabs.
+    /// </summary>
+    [ObservableProperty]
+    private PerfMetric _perfMetric = PerfMetric.Npu;
+
+    /// <summary>Headline number on the rail card, e.g. <c>38%</c>.</summary>
+    [ObservableProperty]
+    private string _perfValue = "—";
+
+    /// <summary>Secondary line: the comparison or the meaning of the number.</summary>
+    [ObservableProperty]
+    private string _perfSub = "未运行";
+
+    [ObservableProperty]
+    private string _perfLabel = "NPU 负载";
+
+    /// <summary>True once real readings arrive; drives the sparkline colour.</summary>
+    [ObservableProperty]
+    private bool _hasPerfReadings;
+
+    /// <summary>
+    /// Recent samples for the sparkline, 0-100. A plain array keeps the
+    /// rendering code free of UI types.
+    /// </summary>
+    public ObservableCollection<double> PerfHistory { get; } = [];
+
+    private const int PerfHistoryLength = 28;
+
+    private readonly List<double> _npuSamples = [];
+    private readonly List<double> _gpuSamples = [];
+    private readonly List<double> _memSamples = [];
 
     /// <summary>
     /// True when the navigation rail shows labels; false collapses it to icons.
@@ -264,6 +309,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         {
             IsNpuAvailable = false;
             NpuPercent = 0;
+            ClearPerfReadings();
             return;
         }
 
@@ -282,6 +328,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         }
 
         Overview.ApplyDeviceSnapshot(snapshot);
+        ApplyDeviceSnapshot(snapshot);
     }
 
     private void OnServerStateChanged(object? sender, ServerState state)
@@ -344,6 +391,148 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             : $"服务未运行 · 模型目录 {path}";
     }
 
+    [RelayCommand]
+    private void CyclePerfMetric()
+    {
+        PerfMetric = PerfMetric switch
+        {
+            PerfMetric.Npu => PerfMetric.Gpu,
+            PerfMetric.Gpu => PerfMetric.Memory,
+            _ => PerfMetric.Npu,
+        };
+
+        // Relabel immediately; the values follow when a sample arrives.
+        RenderPerfMetric();
+    }
+
+    private DeviceSnapshot? _lastSnapshot;
+
+    /// <summary>
+    /// Records a device sample and refreshes the rail card. Called by the shell
+    /// every couple of seconds while the server runs.
+    /// </summary>
+    private void ApplyDeviceSnapshot(DeviceSnapshot? snapshot)
+    {
+        if (snapshot is null)
+        {
+            return;
+        }
+
+        _lastSnapshot = snapshot;
+
+        var npu = snapshot.Npu?.UtilizationPercent ?? 0;
+        var gpu = snapshot.Gpu?.UtilizationPercent ?? 0;
+
+        // Memory has no percentage from FLM, only "available bytes"; express it
+        // as used share of the machine's RAM so the card stays comparable.
+        var memUsed = EstimateMemoryUsedPercent(snapshot);
+
+        Append(_npuSamples, npu);
+        Append(_gpuSamples, gpu);
+        if (memUsed is { } used)
+        {
+            Append(_memSamples, used);
+        }
+
+        HasPerfReadings = true;
+        RenderPerfMetric();
+
+        static void Append(List<double> series, double value)
+        {
+            series.Add(Math.Clamp(value, 0, 100));
+            while (series.Count > PerfHistoryLength)
+            {
+                series.RemoveAt(0);
+            }
+        }
+    }
+
+    private static double? _totalMemoryGb;
+
+    /// <summary>
+    /// FLM reports only available system memory, so the used share comes from
+    /// the machine's total RAM, read once.
+    /// </summary>
+    private static double? EstimateMemoryUsedPercent(DeviceSnapshot snapshot)
+    {
+        if (snapshot.SystemMemoryAvailableBytes is not { } available)
+        {
+            return null;
+        }
+
+        _totalMemoryGb ??= GetTotalPhysicalMemoryBytes() / 1_000_000_000d;
+        if (_totalMemoryGb is not { } total || total <= 0)
+        {
+            return null;
+        }
+
+        var usedGb = total - available / 1_000_000_000d;
+        return Math.Clamp(usedGb / total * 100, 0, 100);
+    }
+
+    private static double GetTotalPhysicalMemoryBytes()
+    {
+        try
+        {
+            return GC.GetGCMemoryInfo().TotalAvailableMemoryBytes;
+        }
+        catch (Exception)
+        {
+            return 0;
+        }
+    }
+
+    private void RenderPerfMetric()
+    {
+        var samples = PerfMetric switch
+        {
+            PerfMetric.Gpu => _gpuSamples,
+            PerfMetric.Memory => _memSamples,
+            _ => _npuSamples,
+        };
+
+        PerfLabel = PerfMetric switch
+        {
+            PerfMetric.Gpu => "iGPU 负载",
+            PerfMetric.Memory => "内存占用",
+            _ => "NPU 负载",
+        };
+
+        var latest = samples.Count > 0 ? samples[^1] : 0;
+        PerfValue = $"{latest:0}%";
+
+        PerfSub = PerfMetric switch
+        {
+            PerfMetric.Gpu => "含其他应用占用",
+            PerfMetric.Memory => $"可用 {(100 - latest):0}%",
+            _ => $"本进程 {_lastSnapshot?.Npu?.OwnUtilizationPercent ?? latest:0}%",
+        };
+
+        PerfHistory.Clear();
+        foreach (var sample in samples)
+        {
+            PerfHistory.Add(sample);
+        }
+    }
+
+    private void ClearPerfReadings()
+    {
+        _npuSamples.Clear();
+        _gpuSamples.Clear();
+        _memSamples.Clear();
+        PerfHistory.Clear();
+        _lastSnapshot = null;
+        HasPerfReadings = false;
+        PerfValue = "—";
+        PerfSub = "未运行";
+        PerfLabel = PerfMetric switch
+        {
+            PerfMetric.Gpu => "iGPU 负载",
+            PerfMetric.Memory => "内存占用",
+            _ => "NPU 负载",
+        };
+    }
+
     public async ValueTask DisposeAsync()
     {
         _deviceTimer.Stop();
@@ -351,4 +540,12 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         _lifetime.Dispose();
         await _serverHost.DisposeAsync().ConfigureAwait(false);
     }
+}
+
+/// <summary>Which device reading the rail card shows.</summary>
+public enum PerfMetric
+{
+    Npu,
+    Gpu,
+    Memory,
 }

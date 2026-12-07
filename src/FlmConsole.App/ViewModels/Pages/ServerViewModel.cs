@@ -21,20 +21,20 @@ public sealed partial class ServerViewModel : PageViewModel
 {
     private readonly IFlmServerHost _host;
     private readonly IFlmServerClient _client;
-    private readonly IFlmCli _cli;
+    private readonly IModelCatalog _catalog;
     private readonly INotificationService _notifications;
     private readonly ILogger<ServerViewModel> _logger;
 
     public ServerViewModel(
         IFlmServerHost host,
         IFlmServerClient client,
-        IFlmCli cli,
+        IModelCatalog catalog,
         INotificationService notifications,
         ILogger<ServerViewModel> logger)
     {
         _host = host;
         _client = client;
-        _cli = cli;
+        _catalog = catalog;
         _notifications = notifications;
         _logger = logger;
 
@@ -152,15 +152,7 @@ public sealed partial class ServerViewModel : PageViewModel
 
     private async Task LoadModelChoicesAsync(CancellationToken cancellationToken)
     {
-        var result = await _cli.RunAsync(["list", "--json", "--filter", "installed"], TimeSpan.FromMinutes(2), cancellationToken)
-            .ConfigureAwait(true);
-
-        if (!result.Succeeded)
-        {
-            return;
-        }
-
-        var models = FlmModelParser.ParseList(result.StandardOutput);
+        var models = await _catalog.GetAsync(cancellationToken: cancellationToken).ConfigureAwait(true);
 
         Fill(ChatModelsSource, models.Where(m => m.Kind is FlmModelKind.Llm or FlmModelKind.Vlm));
         Fill(AsrModelsSource, models.Where(m => m.IsSpeechRecognition));

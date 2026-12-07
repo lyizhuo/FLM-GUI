@@ -27,6 +27,12 @@ public interface ITrayService
 
     /// <summary>Shows a balloon notification.</summary>
     void Notify(string title, string message, bool isWarning = false);
+
+    /// <summary>
+    /// Raised just before a deliberate exit, so the shell can tell the window's
+    /// Closing handler that this close is real and not a hide-to-tray.
+    /// </summary>
+    event EventHandler? ShutdownRequested;
 }
 
 public sealed class TrayService(ILogger<TrayService> logger) : ITrayService, IDisposable
@@ -114,8 +120,15 @@ public sealed class TrayService(ILogger<TrayService> logger) : ITrayService, IDi
     public void Exit()
     {
         IsInTray = false;
+
+        // Announce the shutdown before closing, so the window's Closing handler
+        // lets it through instead of hiding to the tray again.
+        ShutdownRequested?.Invoke(this, EventArgs.Empty);
         Application.Current.Shutdown();
     }
+
+    /// <summary>Raised just before a deliberate exit.</summary>
+    public event EventHandler? ShutdownRequested;
 
     public void Notify(string title, string message, bool isWarning = false)
     {

@@ -36,7 +36,16 @@ public static class ChromeHelper
         window.WindowStyle = WindowStyle.SingleBorderWindow;
         window.AllowsTransparency = false;
         window.ResizeMode = ResizeMode.CanResize;
-        window.Background = System.Windows.Media.Brushes.Transparent;
+
+        // An opaque background: the rounded shape comes from the compositor
+        // below, not from a Border inside the window. A transparent window
+        // background would show an opaque square behind the corner radii.
+        window.Background = (System.Windows.Media.Brush?)window.TryFindResource("BgBrush")
+                            ?? System.Windows.Media.Brushes.White;
+
+        // Windows 11 rounds and clips the window itself, so the corner arcs are
+        // real rather than painted decoration.
+        window.SourceInitialized += (_, _) => DwmCorners.Apply(window);
 
         // WindowChrome is an attached property, not a Window member.
         // CaptionHeight must be non-negative; 0 removes the system caption

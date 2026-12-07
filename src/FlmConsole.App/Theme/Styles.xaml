@@ -3,8 +3,11 @@
 
     <!-- ============================================================ type -->
 
-    <FontFamily x:Key="UiFont">Segoe UI, Microsoft YaHei UI, sans-serif</FontFamily>
-    <FontFamily x:Key="MonoFont">Consolas, Cascadia Mono, monospace</FontFamily>
+    <!-- Inter, bundled with the app: the typeface the Magpie shell uses.
+         Microsoft YaHei UI stays in the fallback chain because Inter has no
+         CJK glyphs, and the UI is largely Chinese. -->
+    <FontFamily x:Key="UiFont">pack://application:,,,/Resources/Fonts/#Inter, Microsoft YaHei UI, Segoe UI</FontFamily>
+    <FontFamily x:Key="MonoFont">Cascadia Mono, Consolas, monospace</FontFamily>
 
     <!-- ============================================================ radii -->
 

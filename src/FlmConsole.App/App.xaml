@@ -48,6 +48,7 @@
             <converters:RatioToWidthConverter x:Key="RatioToWidth" />
             <converters:ToastKindToBrushConverter x:Key="ToastKindToBrush" />
             <converters:EqualityToBoolConverter x:Key="EqualityToBool" />
+            <converters:SamplesToPointsConverter x:Key="SamplesToPoints" />
         </ResourceDictionary>
     </Application.Resources>
 </Application>

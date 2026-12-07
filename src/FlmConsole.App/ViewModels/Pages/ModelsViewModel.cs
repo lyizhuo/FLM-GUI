@@ -6,6 +6,8 @@ using FlmConsole.App.Services;
 using FlmConsole.Core.Catalog;
 using FlmConsole.Core.Cli;
 using FlmConsole.Core.Hosting;
+using FlmConsole.Core.Http;
+using FlmConsole.Core.Server;
 using FlmConsole.Core.Models;
 using Microsoft.Extensions.Logging;
 
@@ -151,8 +153,10 @@ public sealed partial class ModelCardViewModel : ObservableObject
 /// </summary>
 public sealed partial class ModelsViewModel : PageViewModel
 {
-    private readonly IFlmCli _cli;
+    private readonly IModelCatalog _catalog;
     private readonly IModelDownloadService _downloads;
+    private readonly IFlmServerClient _client;
+    private readonly IFlmServerHost _serverHost;
     private readonly INotificationService _notifications;
     private readonly IModelPathService _modelPath;
     private readonly ILogger<ModelsViewModel> _logger;
@@ -161,13 +165,17 @@ public sealed partial class ModelsViewModel : PageViewModel
     private readonly DispatcherTimer _searchDebounce;
 
     public ModelsViewModel(
-        IFlmCli cli,
+        IModelCatalog catalog,
         IModelDownloadService downloads,
+        IFlmServerClient client,
+        IFlmServerHost serverHost,
         INotificationService notifications,
         IModelPathService modelPath,
         ILogger<ModelsViewModel> logger)
     {
-        _cli = cli;
+        _catalog = catalog;
+        _client = client;
+        _serverHost = serverHost;
         _downloads = downloads;
         _notifications = notifications;
         _modelPath = modelPath;
@@ -357,6 +365,50 @@ public sealed partial class ModelsViewModel : PageViewModel
         }
     }
 
+    /// <summary>
+    /// Loads an installed model into a running server. Without a server this
+    /// explains what to do instead of silently doing nothing.
+    /// </summary>
+    [RelayCommand]
+    private async Task LoadAsync(ModelCardViewModel? card)
+    {
+        if (card is null)
+        {
+            return;
+        }
+
+        if (_serverHost.State != ServerState.Running)
+        {
+            _notifications.Warning("服务未运行", "请先在「总览」或「服务与 API」启动服务，再加载模型");
+            return;
+        }
+
+        card.IsBusy = true;
+        try
+        {
+            // A chat request naming the model makes the server load it.
+            var result = await _client.CompleteChatAsync(new ChatRequest
+            {
+                Model = card.Tag,
+                Messages = [new ChatMessage { Role = "user", Content = "hi" }],
+                Stream = false,
+            }).ConfigureAwait(true);
+
+            if (result.Success)
+            {
+                _notifications.Success($"已加载 {card.Tag}", "模型已驻留到 NPU");
+            }
+            else
+            {
+                _notifications.Error($"加载 {card.Tag} 失败", result.Content);
+            }
+        }
+        finally
+        {
+            card.IsBusy = false;
+        }
+    }
+
     [RelayCommand]
     private async Task RemoveAsync(ModelCardViewModel? card)
     {
@@ -469,23 +521,12 @@ public sealed partial class ModelsViewModel : PageViewModel
         IsLoading = true;
         try
         {
-            var result = await _cli.RunAsync(
-                ["list", "--json", "--filter", "all"],
-                TimeSpan.FromMinutes(2),
-                cancellationToken).ConfigureAwait(true);
+            // The shared catalogue is already loaded after the first visit, so
+            // reopening this page does not spawn a process; only the refresh
+            // button forces a re-read.
+            _allModels = await _catalog.GetAsync(forceReload: force, cancellationToken: cancellationToken)
+                .ConfigureAwait(true);
 
-            if (!result.Succeeded)
-            {
-                _logger.LogWarning("flm list failed: {Error}", result.StandardError);
-                if (force)
-                {
-                    _notifications.Error("读取模型目录失败", result.StandardError);
-                }
-
-                return;
-            }
-
-            _allModels = FlmModelParser.ParseList(result.StandardOutput);
             CatalogPath = _modelPath.CurrentPath;
             BuildFilters();
             ApplyFilters();

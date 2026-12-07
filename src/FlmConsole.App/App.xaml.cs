@@ -68,13 +68,17 @@ public partial class App : Application
         // button hides the window or exits; the tray menu's Exit always quits.
         if (settings.MinimizeToTray)
         {
+            // Hiding the only window must not end the process; the tray keeps
+            // the app alive and its Exit menu item shuts it down explicitly.
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+
             tray.Initialize(window);
+            tray.ShutdownRequested += (_, _) => _isShuttingDown = true;
 
             window.Closing += (sender, args) =>
             {
-                // Leave a real shutdown alone; only an interactive close is
-                // turned into hiding.
-                if (Application.Current.ShutdownMode == ShutdownMode.OnExplicitShutdown && _isShuttingDown)
+                // A real shutdown (tray Exit, WM_ENDSESSION) must go through.
+                if (_isShuttingDown)
                 {
                     return;
                 }
@@ -138,6 +142,14 @@ public partial class App : Application
         services.AddSingleton<IFlmCli, FlmCli>();
 
         services.AddSingleton<IModelPathService, ModelPathService>();
+
+        // One shared catalogue: 'flm list' spawns a process, so pages must not
+        // each run their own copy on first activation.
+        services.AddSingleton<IModelCatalog, ModelCatalog>();
+
+        // Same reasoning as the catalogue: 'flm validate' spawns a process, so
+        // the dashboard and the storage page share one cached report.
+        services.AddSingleton<INpuValidationCache, NpuValidationCache>();
         services.AddSingleton<IModelDownloadService, ModelDownloadService>();
         services.AddSingleton<IUpdateService>(sp => new UpdateService(
             sp.GetRequiredService<IFlmCli>(),

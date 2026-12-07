@@ -304,39 +304,64 @@
                             BorderBrush="{DynamicResource BorderSoftBrush}"
                             BorderThickness="1"
                             CornerRadius="6"
-                            Padding="9,8"
-                            ToolTip="{Binding ServerStatusText}">
-                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                            <Ellipse Width="7" Height="7" VerticalAlignment="Center">
-                                <Ellipse.Style>
-                                    <Style TargetType="Ellipse">
-                                        <Setter Property="Fill" Value="{DynamicResource TextFaintBrush}" />
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding IsServerRunning}" Value="True">
-                                                <Setter Property="Fill" Value="{DynamicResource GreenBrush}" />
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </Ellipse.Style>
-                            </Ellipse>
-                            <StackPanel Margin="8,0,0,0">
-                                <StackPanel.Style>
-                                    <Style TargetType="StackPanel">
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding IsRailExpanded}" Value="False">
-                                                <Setter Property="Visibility" Value="Collapsed" />
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </StackPanel.Style>
-                                <TextBlock Text="{Binding ServerStatusText}"
-                                           FontSize="11.5"
-                                           FontWeight="SemiBold"
-                                           Foreground="{DynamicResource TextBrush}" />
-                                <TextBlock Text="NPU · Ryzen AI"
+                            Padding="9,8">
+                        <StackPanel Margin="0,0,0,0"
+                                    Cursor="Hand"
+                                    MouseLeftButtonUp="OnCyclePerfMetric"
+                                    ToolTip="点击切换 NPU / iGPU / 内存">
+                            <StackPanel.Style>
+                                <Style TargetType="StackPanel">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsRailExpanded}" Value="False">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </StackPanel.Style>
+
+                            <Grid>
+                                <TextBlock Text="{Binding PerfLabel}"
                                            FontSize="10.5"
+                                           FontWeight="SemiBold"
                                            Foreground="{DynamicResource TextSoftBrush}" />
-                            </StackPanel>
+                                <TextBlock Text="&gt;"
+                                           HorizontalAlignment="Right"
+                                           FontSize="10"
+                                           Foreground="{DynamicResource TextFaintBrush}" />
+                            </Grid>
+
+                            <TextBlock Text="{Binding PerfValue}"
+                                       FontSize="22"
+                                       FontWeight="SemiBold"
+                                       Margin="0,1,0,0"
+                                       Foreground="{DynamicResource TextStrongBrush}" />
+
+                            <TextBlock Text="{Binding PerfSub}"
+                                       FontSize="10.5"
+                                       TextTrimming="CharacterEllipsis"
+                                       Foreground="{DynamicResource TextSoftBrush}" />
+
+                            <!-- Sparkline: a fixed-height strip whose points come
+                                 from the sampler, mapped by the converter. -->
+                            <Polyline x:Name="PerfSparkHost"
+                                      Height="22"
+                                      Margin="0,4,0,0"
+                                      StrokeThickness="1.4"
+                                      StrokeLineJoin="Round"
+                                      Stroke="{DynamicResource GreenBrush}"
+                                      Visibility="{Binding HasPerfReadings, Converter={StaticResource BoolToVisibility}}">
+                                <Polyline.Points>
+                                    <MultiBinding Converter="{StaticResource SamplesToPoints}">
+                                        <Binding Path="PerfHistory" />
+                                        <Binding Path="ActualWidth" ElementName="PerfSparkWidth" />
+                                        <Binding Path="Height" ElementName="PerfSparkHost" />
+                                    </MultiBinding>
+                                </Polyline.Points>
+
+                            </Polyline>
+
+                            <!-- Zero-width anchor that reports the card's inner width. -->
+                            <Border x:Name="PerfSparkWidth" Height="0" Width="180" />
                         </StackPanel>
                     </Border>
 

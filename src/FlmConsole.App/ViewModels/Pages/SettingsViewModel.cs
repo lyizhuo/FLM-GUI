@@ -19,6 +19,7 @@ public sealed partial class SettingsViewModel : PageViewModel
     private readonly INotificationService _notifications;
     private readonly IFlmCli _cli;
     private readonly IAppSettingsStore _settingsStore;
+    private readonly INpuValidationCache _validation;
     private readonly AppSettings _settings;
     private readonly ILogger<SettingsViewModel> _logger;
 
@@ -28,6 +29,7 @@ public sealed partial class SettingsViewModel : PageViewModel
         INotificationService notifications,
         IFlmCli cli,
         IAppSettingsStore settingsStore,
+        INpuValidationCache validation,
         ILogger<SettingsViewModel> logger)
     {
         _updates = updates;
@@ -35,6 +37,7 @@ public sealed partial class SettingsViewModel : PageViewModel
         _notifications = notifications;
         _cli = cli;
         _settingsStore = settingsStore;
+        _validation = validation;
         _settings = settingsStore.Load();
         _logger = logger;
 
@@ -51,8 +54,15 @@ public sealed partial class SettingsViewModel : PageViewModel
 
     // ---------------------------------------------------------------- update
 
+    /// <summary>The FLM runtime version, read from flm.exe.</summary>
     [ObservableProperty]
     private string _installedVersion = "—";
+
+    /// <summary>This application's own version, from the assembly.</summary>
+    public string AppVersion { get; } =
+        "v" + (System.Reflection.Assembly.GetExecutingAssembly().GetName().Version is { } v
+            ? $"{v.Major}.{v.Minor}.{v.Build}"
+            : "0.0.0");
 
     [ObservableProperty]
     private string? _latestVersion;
@@ -94,6 +104,14 @@ public sealed partial class SettingsViewModel : PageViewModel
     /// <summary>Closing the window hides it to the tray; persisted immediately.</summary>
     [ObservableProperty]
     private bool _minimizeToTray = true;
+
+    /// <summary>Run an update check when the app starts; persisted.</summary>
+    [ObservableProperty]
+    private bool _checkForUpdatesOnStart = true;
+
+    /// <summary>Stop the serve process before installing an update; persisted.</summary>
+    [ObservableProperty]
+    private bool _stopServerBeforeUpdate = true;
 
     [ObservableProperty]
     private bool _stopServerOnExit = true;
@@ -186,16 +204,18 @@ public sealed partial class SettingsViewModel : PageViewModel
     [RelayCommand]
     private async Task RunDiagnosticsAsync()
     {
-        var result = await _cli.RunAsync(["validate", "--json"], TimeSpan.FromSeconds(60)).ConfigureAwait(true);
+        // A user-triggered check forces a fresh reading and refreshes the cache
+        // the dashboard and storage pages read from.
+        var report = await _validation.GetAsync(force: true).ConfigureAwait(true);
 
-        if (result.Succeeded)
+        if (report is not null)
         {
-            _notifications.Success("硬件自检通过", "NPU 驱动与内存锁定正常");
-            _logger.LogInformation("Diagnostics: {Output}", result.StandardOutput);
+            _notifications.Success("硬件自检通过", $"NPU {report.Platform ?? "—"} · 驱动正常");
+            _logger.LogInformation("Diagnostics: {Output}", report.Raw);
         }
         else
         {
-            _notifications.Error("硬件自检失败", result.StandardError);
+            _notifications.Error("硬件自检失败", "flm validate 未返回可用报告");
         }
     }
 

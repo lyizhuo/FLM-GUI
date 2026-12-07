@@ -28,17 +28,24 @@ public sealed partial class StorageViewModel : PageViewModel
 {
     private readonly IModelPathService _modelPath;
     private readonly IFlmCli _cli;
+    private readonly IModelCatalog _catalog;
+    private readonly INpuValidationCache _validation;
     private readonly INotificationService _notifications;
     private readonly ILogger<StorageViewModel> _logger;
 
     public StorageViewModel(
         IModelPathService modelPath,
         IFlmCli cli,
+        IModelCatalog catalog,
+        INpuValidationCache validation,
         INotificationService notifications,
         ILogger<StorageViewModel> logger)
     {
         _modelPath = modelPath;
         _cli = cli;
+        _catalog = catalog;
+        _validation = validation;
+        _notifications = notifications;
         _notifications = notifications;
         _logger = logger;
     }
@@ -164,32 +171,11 @@ public sealed partial class StorageViewModel : PageViewModel
             }
         }
 
-        var validate = await _cli.RunAsync(["validate", "--json"], TimeSpan.FromSeconds(60), cancellationToken)
-            .ConfigureAwait(true);
+        // Cached; the dashboard reads the same report.
+        var report = await _validation.GetAsync(cancellationToken: cancellationToken).ConfigureAwait(true);
+        PlatformText = report?.Platform ?? "—";
 
-        if (validate.Succeeded)
-        {
-            try
-            {
-                using var doc = System.Text.Json.JsonDocument.Parse(validate.StandardOutput);
-                var platform = doc.RootElement.TryGetProperty("npu_platform", out var p) ? p.GetString() : null;
-                PlatformText = platform ?? "—";
-            }
-            catch (System.Text.Json.JsonException)
-            {
-                // Ignore malformed validation output.
-            }
-        }
-
-        var listResult = await _cli.RunAsync(["list", "--json", "--filter", "installed"], TimeSpan.FromMinutes(2), cancellationToken)
-            .ConfigureAwait(true);
-
-        if (!listResult.Succeeded)
-        {
-            return;
-        }
-
-        var installed = FlmModelParser.ParseList(listResult.StandardOutput)
+        var installed = (await _catalog.GetAsync(cancellationToken: cancellationToken).ConfigureAwait(true))
             .Where(m => m.IsInstalled)
             .OrderByDescending(m => m.SizeBytes)
             .ToList();

@@ -28,4 +28,14 @@
     <ProjectReference Include="..\FlmConsole.Core\FlmConsole.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Inter is bundled rather than assumed installed: it is the typeface the
+         Magpie shell uses, and WPF needs a font file in the app to be sure of
+         getting it. Licensed under the SIL OFL; see Resources/Fonts. -->
+    <Resource Include="Resources\Fonts\Inter-Regular.ttf" />
+    <Resource Include="Resources\Fonts\Inter-Medium.ttf" />
+    <Resource Include="Resources\Fonts\Inter-SemiBold.ttf" />
+    <Resource Include="Resources\Fonts\Inter-Bold.ttf" />
+  </ItemGroup>
+
 </Project>

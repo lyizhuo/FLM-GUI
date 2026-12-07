@@ -187,3 +187,50 @@ public sealed class EqualityToBoolConverter : IValueConverter
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         value is true && parameter is not null ? parameter : Binding.DoNothing;
 }
+
+/// <summary>
+/// Turns a 0-100 sample series into a polyline point collection for a
+/// sparkline. The converter parameter carries the target width and height as
+/// "w,h"; the view supplies them so the curve fills the card.
+/// </summary>
+public sealed class SamplesToPointsConverter : IMultiValueConverter
+{
+    public object Convert(object[] values, Type targetType, object? parameter, CultureInfo culture)
+    {
+        if (values.Length < 3 || values[0] is not System.Collections.IEnumerable samples)
+        {
+            return new PointCollection();
+        }
+
+        var width = values[1] is double w && w > 0 ? w : 180d;
+        var height = values[2] is double h && h > 0 ? h : 28d;
+
+        var points = new List<double>();
+        foreach (var item in samples)
+        {
+            if (item is double value)
+            {
+                points.Add(value);
+            }
+        }
+
+        if (points.Count < 2)
+        {
+            return new PointCollection();
+        }
+
+        var collection = new PointCollection(points.Count);
+        for (var i = 0; i < points.Count; i++)
+        {
+            var x = i / (points.Count - 1d) * width;
+            // Inset by a pixel so the stroke is not clipped at the edges.
+            var y = height - 1 - Math.Clamp(points[i], 0, 100) / 100d * (height - 2);
+            collection.Add(new Point(x, y));
+        }
+
+        return collection;
+    }
+
+    public object[] ConvertBack(object value, Type[] targetTypes, object? parameter, CultureInfo culture) =>
+        [Binding.DoNothing, Binding.DoNothing, Binding.DoNothing];
+}

@@ -1,3 +1,4 @@
+using FlmConsole.Core.Models;
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -22,7 +23,9 @@ public sealed record LoadedModelRow(string Tag, string Role, string KindLabel, s
 /// </summary>
 public sealed partial class OverviewViewModel(
     IFlmServerClient client,
-    IFlmCli cli,
+    IModelCatalog catalog,
+    INpuValidationCache validation,
+    IFlmServerHost serverHost,
     IModelPathService modelPath,
     IUpdateService updates,
     ILogger<OverviewViewModel> logger) : PageViewModel
@@ -78,6 +81,10 @@ public sealed partial class OverviewViewModel(
     [ObservableProperty]
     private string _platformSummary = "—";
 
+    /// <summary>Whether FLM reports the NPU stack as usable.</summary>
+    [ObservableProperty]
+    private bool _npuReady;
+
     [ObservableProperty]
     private string _modelDirectory = "—";
 
@@ -113,16 +120,11 @@ public sealed partial class OverviewViewModel(
         {
             ModelDirectory = modelPath.CurrentPath;
 
-            var result = await cli.RunAsync(["list", "--json", "--filter", "all"], TimeSpan.FromMinutes(2), cancellationToken)
-                .ConfigureAwait(true);
-
-            if (!result.Succeeded)
-            {
-                return;
-            }
-
-            var models = FlmModelParser.ParseList(result.StandardOutput);
+            // Shared and cached: the dashboard and the other pages agree on one
+            // snapshot, and reopening it costs nothing.
+            var models = await catalog.GetAsync(cancellationToken: cancellationToken).ConfigureAwait(true);
             CatalogCount = models.Count;
+            RebuildLaunchSlots();
 
             var installed = models.Where(m => m.IsInstalled).ToList();
             InstalledCount = installed.Count;
@@ -150,23 +152,12 @@ public sealed partial class OverviewViewModel(
 
     private async Task LoadHardwareAsync(CancellationToken cancellationToken)
     {
-        var validate = await cli.RunAsync(["validate", "--json"], TimeSpan.FromSeconds(60), cancellationToken)
-            .ConfigureAwait(true);
-
-        if (validate.Succeeded)
+        // Cached: this used to spawn a process on every visit to the dashboard.
+        var report = await validation.GetAsync(cancellationToken: cancellationToken).ConfigureAwait(true);
+        if (report is not null)
         {
-            try
-            {
-                using var doc = System.Text.Json.JsonDocument.Parse(validate.StandardOutput);
-                var root = doc.RootElement;
-                var platform = root.TryGetProperty("npu_platform", out var p) ? p.GetString() : null;
-                var os = root.TryGetProperty("platform", out var o) ? o.GetString() : null;
-                PlatformSummary = $"{os} · {platform}";
-            }
-            catch (System.Text.Json.JsonException)
-            {
-                // Validation printed something unexpected; leave the summary blank.
-            }
+            PlatformSummary = report.Summary;
+            NpuReady = report.Ready;
         }
 
         await RefreshLoadedAsync(cancellationToken).ConfigureAwait(true);
@@ -230,6 +221,16 @@ public sealed partial class OverviewViewModel(
     /// <summary>Called by the shell when the server process changes state.</summary>
     public void SyncServerState(ServerState state, ServeSettings? settings)
     {
+        IsServerUp = state == ServerState.Running;
+        LaunchHint = state switch
+        {
+            ServerState.Running => settings is null ? "服务运行中" : settings.ToCommandLine(),
+            ServerState.Starting => "正在加载模型到 NPU，通常需要几秒",
+            ServerState.Failed => "启动失败，详情见「服务与 API」的日志",
+            ServerState.Stopping => "正在停止…",
+            _ => "选好模型，一键启动",
+        };
+
         ServerHeadline = state switch
         {
             ServerState.Running => "运行中",
@@ -247,6 +248,126 @@ public sealed partial class OverviewViewModel(
             LoadedModels.Clear();
         }
     }
+
+    // ---------------------------------------------------------------- launcher
+
+    /// <summary>
+    /// One picker per FLM model type. FLM keeps one model resident per type and
+    /// lets several types run at once, so the launcher mirrors that instead of
+    /// offering a fixed pair.
+    /// </summary>
+    public ObservableCollection<LaunchSlot> LaunchSlots { get; } = [];
+
+    [ObservableProperty]
+    private bool _canStartService;
+
+    [ObservableProperty]
+    private string _launchHint = "启动后可在本页直接对话或转写";
+
+    /// <summary>True while the serve process is up; drives the launcher buttons.</summary>
+    [ObservableProperty]
+    private bool _isServerUp;
+
+    /// <summary>Rebuilds the slots from the shared catalogue.</summary>
+    private void RebuildLaunchSlots()
+    {
+        LaunchSlots.Clear();
+
+        // Only types that have an installed model are worth a picker.
+        foreach (var definition in LaunchSlotDefinitions)
+        {
+            var models = definition.Select(catalog.Installed);
+            if (models.Count == 0)
+            {
+                continue;
+            }
+
+            var slot = new LaunchSlot(definition.Key, definition.Label, definition.Flag, definition.Hint);
+            slot.SetModels(models, preferFirst: definition.Key == "llm");
+            LaunchSlots.Add(slot);
+        }
+
+        if (LaunchSlots.Count == 0)
+        {
+            LaunchHint = "没有已安装的模型，请先在「模型库」下载";
+        }
+
+        UpdateCanStartService();
+    }
+
+    /// <summary>
+    /// FLM's four types. A vision model is an llm-kind model with image
+    /// capability, so it shares the chat slot rather than having its own.
+    /// </summary>
+    private static readonly LaunchSlotDefinition[] LaunchSlotDefinitions =
+    [
+        new("llm", "对话", "model", "含视觉与翻译模型",
+            list => list.Where(m => m.Kind is FlmModelKind.Llm or FlmModelKind.Vlm)),
+        new("asr", "语音转写", "-a", "Whisper、R2T2",
+            list => list.Where(m => m.IsSpeechRecognition)),
+        new("embed", "向量嵌入", "-e", "/v1/embeddings",
+            list => list.Where(m => m.Kind == FlmModelKind.Embedding)),
+        new("decision", "决策", "--decision", "d3，System One",
+            list => list.Where(m => m.Kind == FlmModelKind.Decision)),
+    ];
+
+    private void UpdateCanStartService() =>
+        CanStartService = LaunchSlots.Any(s => s.SelectedModel is not null);
+
+    [RelayCommand]
+    private async Task StartServiceAsync()
+    {
+        if (!CanStartService)
+        {
+            return;
+        }
+
+        var settings = new ServeSettings
+        {
+            ChatModel = LaunchSlots.FirstOrDefault(s => s.Flag == "model")?.SelectedModel?.Tag,
+            AsrModel = LaunchSlots.FirstOrDefault(s => s.Flag == "-a")?.SelectedModel?.Tag,
+            EmbeddingModel = LaunchSlots.FirstOrDefault(s => s.Flag == "-e")?.SelectedModel?.Tag,
+            DecisionModel = LaunchSlots.FirstOrDefault(s => s.Flag == "--decision")?.SelectedModel?.Tag,
+        };
+
+        IsStartingService = true;
+        try
+        {
+            RecordActivity($"启动：{settings.ToCommandLine()}");
+            var ok = await serverHost.StartAsync(settings).ConfigureAwait(true);
+
+            if (ok)
+            {
+                LaunchHint = "服务运行中 · " + settings.ToCommandLine();
+            }
+            else
+            {
+                LaunchHint = "启动失败，详情见「服务与 API」的日志";
+            }
+        }
+        finally
+        {
+            IsStartingService = false;
+            UpdateCanStartService();
+        }
+    }
+
+    [RelayCommand]
+    private async Task StopServiceAsync()
+    {
+        await serverHost.StopAsync().ConfigureAwait(true);
+        LaunchHint = "服务已停止";
+        UpdateCanStartService();
+    }
+
+    [RelayCommand]
+    private void OpenServerPage() => NavigateToServer?.Invoke();
+
+    /// <summary>Set by the shell so the launcher can jump to the server page.</summary>
+    public Action? NavigateToServer { get; set; }
+
+    [ObservableProperty]
+    private bool _isStartingService;
 
     /// <summary>Appends a line to the activity feed, keeping it short.</summary>
     public void RecordActivity(string line)
