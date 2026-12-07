@@ -493,19 +493,72 @@
         </Grid>
 
         <!-- ============================================ grid -->
-        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" Style="{StaticResource SlimScrollViewer}">
-            <ItemsControl ItemsSource="{Binding VisibleModels}"
-                          ItemTemplate="{StaticResource ModelCardTemplate}"
-                          Margin="22,0,22,24">
-                <ItemsControl.ItemsPanel>
-                    <ItemsPanelTemplate>
-                        <!-- Cards fill the width: no fixed card size, so the
-                             column-count boundary never leaves a ragged gap. -->
-                        <controls:AutoFillPanel MinItemWidth="288" Gap="10" />
-                    </ItemsPanelTemplate>
-                </ItemsControl.ItemsPanel>
-            </ItemsControl>
-        </ScrollViewer>
+        <Grid Grid.Row="2">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" Style="{StaticResource SlimScrollViewer}">
+                <ItemsControl ItemsSource="{Binding VisibleModels}"
+                              ItemTemplate="{StaticResource ModelCardTemplate}"
+                              Margin="22,0,22,24">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <!-- Cards fill the width: no fixed card size, so the
+                                 column-count boundary never leaves a ragged gap. -->
+                            <controls:AutoFillPanel MinItemWidth="288" Gap="10" />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                </ItemsControl>
+            </ScrollViewer>
+
+            <!-- No search/filter match. Kept under the scroll view so the
+                 toolbar stays usable while the grid is empty. -->
+            <StackPanel HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        Visibility="{Binding IsEmpty, Converter={StaticResource BoolToVisibility}}">
+                <TextBlock Text="没有匹配的模型"
+                           FontSize="13"
+                           FontWeight="SemiBold"
+                           HorizontalAlignment="Center"
+                           Foreground="{DynamicResource TextBrush}" />
+                <TextBlock Text="调整筛选条件或搜索词再试"
+                           Style="{StaticResource FaintText}"
+                           HorizontalAlignment="Center"
+                           Margin="0,4,0,0" />
+            </StackPanel>
+
+            <!-- Cards are appended in small batches; this shows that the rest
+                 are still coming instead of leaving a silent half page. -->
+            <Border HorizontalAlignment="Center"
+                    VerticalAlignment="Bottom"
+                    Margin="0,0,0,18"
+                    Padding="12,6"
+                    Background="{DynamicResource BgElevatedBrush}"
+                    BorderBrush="{DynamicResource BorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Visibility="{Binding IsLoadingCards, Converter={StaticResource BoolToVisibility}}">
+                <TextBlock Text="{Binding LoadingText}"
+                           FontSize="11.5"
+                           Foreground="{DynamicResource TextMutedBrush}" />
+            </Border>
+
+            <!-- First catalogue read runs flm list (seconds); cover the empty
+                 grid with a real loading state rather than a frozen blank. -->
+            <Border Background="{DynamicResource BgBrush}"
+                    Visibility="{Binding IsLoading, Converter={StaticResource BoolToVisibility}}">
+                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <TextBlock Text="正在读取模型目录…"
+                               Style="{StaticResource BodyText}"
+                               FontSize="13"
+                               HorizontalAlignment="Center"
+                               Foreground="{DynamicResource TextStrongBrush}" />
+                    <ProgressBar IsIndeterminate="True"
+                                 Height="3"
+                                 Width="180"
+                                 Margin="0,12,0,0"
+                                 Background="{DynamicResource BorderSoftBrush}"
+                                 Foreground="{DynamicResource AccentBrush}" />
+                </StackPanel>
+            </Border>
+        </Grid>
 
         <!-- ============================================ detail drawer -->
         <Grid Grid.RowSpan="3" Visibility="{Binding IsDetailOpen, Converter={StaticResource BoolToVisibility}}">

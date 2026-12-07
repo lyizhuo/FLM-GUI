@@ -452,9 +452,9 @@
                 </Grid>
             </Border>
 
-            <!-- page host -->
-            <ContentControl Grid.Row="1" Content="{Binding CurrentPage}">
-            </ContentControl>
+            <!-- page host: caches each page's visual tree so switching back is
+                 instant and keeps its scroll position -->
+            <controls:PageHost Grid.Row="1" Page="{Binding CurrentPage}" />
 
             <!-- status bar -->
             <Border Grid.Row="2"

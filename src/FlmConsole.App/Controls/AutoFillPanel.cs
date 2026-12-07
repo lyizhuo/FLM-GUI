@@ -15,6 +15,10 @@ namespace FlmConsole.App.Controls;
 /// </remarks>
 public sealed class AutoFillPanel : Panel
 {
+    private double _measuredWidth = double.NaN;
+    private int _measuredColumns;
+    private List<double> _measuredRowHeights = [];
+
     public static readonly DependencyProperty MinItemWidthProperty = DependencyProperty.Register(
         nameof(MinItemWidth),
         typeof(double),
@@ -75,6 +79,10 @@ public sealed class AutoFillPanel : Panel
             rowHeights.Add(rowHeight);
         }
 
+        _measuredWidth = availableSize.Width;
+        _measuredColumns = columns;
+        _measuredRowHeights = rowHeights;
+
         var totalHeight = rowHeights.Sum() + Gap * Math.Max(0, rowHeights.Count - 1);
 
         var width = double.IsInfinity(availableSize.Width)
@@ -88,34 +96,44 @@ public sealed class AutoFillPanel : Panel
     {
         var (columns, itemWidth) = ResolveColumns(finalSize.Width);
 
-        // Recompute row heights at arrange time: wrapping may differ from the
-        // measure pass when the final width changed.
-        var rowHeights = new List<double>();
-        var rowHeight = 0d;
-        var inRow = 0;
-
-        foreach (UIElement child in InternalChildren)
+        // Reuse the heights measured in the measure pass when the width did not
+        // change. Re-measuring 78 card templates inside arrange cost seconds.
+        List<double> rowHeights;
+        if (Math.Abs(finalSize.Width - _measuredWidth) < 0.5
+            && columns == _measuredColumns
+            && _measuredRowHeights.Count > 0)
         {
-            if (child is null)
+            rowHeights = _measuredRowHeights;
+        }
+        else
+        {
+            rowHeights = [];
+            var rowHeight = 0d;
+            var inRow = 0;
+
+            foreach (UIElement child in InternalChildren)
             {
-                continue;
+                if (child is null)
+                {
+                    continue;
+                }
+
+                child.Measure(new Size(itemWidth, double.PositiveInfinity));
+                rowHeight = Math.Max(rowHeight, child.DesiredSize.Height);
+                inRow++;
+
+                if (inRow == columns)
+                {
+                    rowHeights.Add(rowHeight);
+                    rowHeight = 0d;
+                    inRow = 0;
+                }
             }
 
-            child.Measure(new Size(itemWidth, double.PositiveInfinity));
-            rowHeight = Math.Max(rowHeight, child.DesiredSize.Height);
-            inRow++;
-
-            if (inRow == columns)
+            if (inRow > 0)
             {
                 rowHeights.Add(rowHeight);
-                rowHeight = 0d;
-                inRow = 0;
             }
-        }
-
-        if (inRow > 0)
-        {
-            rowHeights.Add(rowHeight);
         }
 
         var y = 0d;

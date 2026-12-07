@@ -60,6 +60,8 @@ public class ModelsViewModelTests
         Assert.NotEmpty(vm.VisibleModels);
         Assert.Equal(vm.VisibleModels.Count, vm.KindFilters[0].Count);
         Assert.Contains("个模型", vm.ResultSummary);
+        Assert.False(vm.IsLoadingCards);
+        Assert.Empty(vm.LoadingText);
     }
 
     [Fact]
@@ -73,10 +75,12 @@ public class ModelsViewModelTests
         var vm = await LoadedAsync();
         var all = vm.VisibleModels.Count;
 
-        vm.SelectInstallFilterCommand.Execute(vm.InstallFilter.First(c => c.Key == "installed"));
+        await vm.SelectInstallFilterCommand.ExecuteAsync(
+            vm.InstallFilter.First(c => c.Key == "installed"));
         var installed = vm.VisibleModels.Count;
 
-        vm.SelectInstallFilterCommand.Execute(vm.InstallFilter.First(c => c.Key == "not-installed"));
+        await vm.SelectInstallFilterCommand.ExecuteAsync(
+            vm.InstallFilter.First(c => c.Key == "not-installed"));
         var missing = vm.VisibleModels.Count;
 
         Assert.Equal(all, installed + missing);
@@ -99,7 +103,7 @@ public class ModelsViewModelTests
             return; // this machine has no ASR entry in the catalogue
         }
 
-        vm.SelectKindFilterCommand.Execute(asrChip);
+        await vm.SelectKindFilterCommand.ExecuteAsync(asrChip);
 
         Assert.NotEmpty(vm.VisibleModels);
         Assert.All(vm.VisibleModels, m => Assert.True(m.Model.IsSpeechRecognition));
@@ -115,7 +119,7 @@ public class ModelsViewModelTests
 
         var vm = await LoadedAsync();
 
-        vm.SetGroupingCommand.Execute("lab");
+        await vm.SetGroupingCommand.ExecuteAsync("lab");
 
         Assert.True(vm.IsGroupedByLab);
         Assert.True(vm.LabFilters.Count > 1, "按厂商分组应产生多个厂商");
@@ -133,7 +137,7 @@ public class ModelsViewModelTests
         }
 
         var vm = await LoadedAsync();
-        vm.SetGroupingCommand.Execute("lab");
+        await vm.SetGroupingCommand.ExecuteAsync("lab");
 
         var alibaba = vm.LabFilters.FirstOrDefault(c => c.Key == "Alibaba");
         if (alibaba is null)
@@ -141,7 +145,7 @@ public class ModelsViewModelTests
             return;
         }
 
-        vm.SelectLabFilterCommand.Execute(alibaba);
+        await vm.SelectLabFilterCommand.ExecuteAsync(alibaba);
 
         Assert.NotEmpty(vm.VisibleModels);
         Assert.All(vm.VisibleModels, m => Assert.Equal("Alibaba", m.Model.Lab));
@@ -161,7 +165,7 @@ public class ModelsViewModelTests
 
         vm.SearchText = "qwen";
         // The debounce timer never ticks off the UI thread, so filter directly.
-        vm.SelectInstallFilterCommand.Execute(vm.InstallFilter[0]);
+        await vm.SelectInstallFilterCommand.ExecuteAsync(vm.InstallFilter[0]);
 
         Assert.NotEmpty(vm.VisibleModels);
         Assert.All(vm.VisibleModels, m =>
@@ -180,9 +184,11 @@ public class ModelsViewModelTests
         var vm = await LoadedAsync();
 
         vm.SearchText = "definitely-not-a-model-xyz";
-        vm.SelectInstallFilterCommand.Execute(vm.InstallFilter[0]);
+        await vm.SelectInstallFilterCommand.ExecuteAsync(vm.InstallFilter[0]);
 
         Assert.Empty(vm.VisibleModels);
+        Assert.True(vm.IsEmpty);
+        Assert.False(vm.IsLoadingCards);
     }
 
     [Fact]
@@ -195,10 +201,10 @@ public class ModelsViewModelTests
 
         var vm = await LoadedAsync();
 
-        vm.SetGroupingCommand.Execute("lab");
+        await vm.SetGroupingCommand.ExecuteAsync("lab");
         Assert.True(vm.IsGroupedByLab);
 
-        vm.SetGroupingCommand.Execute("kind");
+        await vm.SetGroupingCommand.ExecuteAsync("kind");
         Assert.True(vm.IsGroupedByKind);
         Assert.False(vm.IsGroupedByLab);
     }

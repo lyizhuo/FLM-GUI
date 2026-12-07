@@ -11,7 +11,7 @@
 - 上游：[ROCm/FastFlowLM](https://github.com/ROCm/FastFlowLM)
 - 本机已验证版本：**v1.0.14**
 - 平台：Windows 11（aie2p NPU）
-- 当前状态：**功能完成，已出 Release 包（0.1.2），尚未配置应用自更新源**
+- 当前状态：**功能完成，已出 Release 包（0.1.3），尚未配置应用自更新源**
 
 ---
 
@@ -180,6 +180,16 @@ FLM-GUI/
 
 **新页面绝对不要**自己在 `OnFirstActivateAsync` 里调 `flm list`——必须走 `IModelCatalog`。
 
+**页面视图缓存**：`PageHost` 为每个 `PageViewModel` 保留一份视图实例。切页只换
+`Content`，不再重新实例化 7 个页面；模型库 78 张卡片的视觉树不会在每次切回
+时重建，滚动位置也保留。实测离屏导航：首次模型库 2.45s（分 6 张一批逐步
+显示），切走再切回 **27ms**。
+
+**模型库加载**：`flm list` 仍只跑一次；`ModelsViewModel` 以 6 张一批往
+`VisibleModels` 追加，每批让出 `DispatcherPriority.Background` 给渲染/输入。
+首批卡片出现前显示整页 loading，占位期间显示“正在载入 N/总数”。不要把
+`ApplyFilters` 改回一次性添加全部卡片。
+
 ---
 
 ## 七、验证方式
@@ -240,10 +250,11 @@ dotnet test tests/FlmConsole.UiTests
 - 真实 R2T2 流式转写 E2E（增量追加到最终文本）
 - 设备接口降级（`/api/npu/status`：可用状态 + 活动请求）
 - 设置项不再是假开关：主题、ModelScope、启动检查更新、更新前停服务
-- Release 自包含包 `artifacts/FLM-Console-0.1.2-win-x64.zip`（73.6 MB exe）
+- Release 自包含包 `artifacts/FLM-Console-0.1.3-win-x64.zip`（73.6 MB exe）
 - 103 个测试全绿（含真实对话/流式转写 E2E）
 - 默认窗口 1100×720 DIP，按工作区收缩并记住上次大小
 - 语音转写可设置输出目录：导出直接写盘、重名自动编号；路径持久化
+- 模型库切页缓存 + 分批加载；loading/empty 占位；切回实测 27ms
 
 ### 未完成
 1. **折叠侧栏的视觉未验收**（原因见 7.1 的警告；需要别的截图手段）
@@ -278,6 +289,8 @@ dotnet test tests/FlmConsole.UiTests
 | 模型类型判定 | `Core/Catalog/FlmModelParser.cs` |
 | serve 参数 | `Core/Server/FlmServerHost.cs` 的 `ServeSettings.ToArguments()` |
 | 页面卡顿 | `App/Services/ModelCatalog.cs` |
+| 切页视图缓存 | `App/Controls/PageHost.cs` |
+| 模型库分批加载 | `App/ViewModels/Pages/ModelsViewModel.cs` 的 `ApplyFiltersAsync` |
 | 窗口外观 | `App/Controls/ChromeHelper.cs` + `DwmCorners.cs` |
 | 默认窗口尺寸 | `App/Controls/WindowSizing.cs`（工作区收缩 + 记忆大小） |
 | 所有控件样式 | `App/Theme/Styles.xaml` |

@@ -163,7 +163,17 @@ public sealed partial class ModelsViewModel : PageViewModel
     private readonly ILogger<ModelsViewModel> _logger;
 
     private IReadOnlyList<FlmModel> _allModels = [];
+    private readonly Dictionary<string, ModelCardViewModel> _cardCache = new(StringComparer.Ordinal);
     private readonly DispatcherTimer _searchDebounce;
+
+    /// <summary>
+    /// How many cards are appended per dispatcher turn. Realising a card's
+    /// template costs a few milliseconds; 78 at once freezes the window for
+    /// long enough to notice, while small batches keep it responsive.
+    /// </summary>
+    private const int CardBatchSize = 6;
+
+    private int _filterGeneration;
 
     public ModelsViewModel(
         IModelCatalog catalog,
@@ -185,10 +195,10 @@ public sealed partial class ModelsViewModel : PageViewModel
         _logger = logger;
 
         _searchDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(220) };
-        _searchDebounce.Tick += (_, _) =>
+        _searchDebounce.Tick += async (_, _) =>
         {
             _searchDebounce.Stop();
-            ApplyFilters();
+            await ApplyFiltersAsync().ConfigureAwait(true);
         };
 
         InstallFilter = CreateInstallFilters();
@@ -232,6 +242,18 @@ public sealed partial class ModelsViewModel : PageViewModel
     [ObservableProperty]
     private string _resultSummary = "—";
 
+    /// <summary>True while cards are being appended in the background.</summary>
+    [ObservableProperty]
+    private bool _isLoadingCards;
+
+    /// <summary>E.g. <c>正在载入 24/78…</c>; empty when everything is shown.</summary>
+    [ObservableProperty]
+    private string _loadingText = string.Empty;
+
+    /// <summary>No model matched the current filters.</summary>
+    [ObservableProperty]
+    private bool _isEmpty;
+
     // ---------------------------------------------------------------- data
 
     public ObservableCollection<ModelCardViewModel> VisibleModels { get; } = [];
@@ -254,7 +276,7 @@ public sealed partial class ModelsViewModel : PageViewModel
     // ---------------------------------------------------------------- commands
 
     [RelayCommand]
-    private void SelectInstallFilter(FilterChip? chip)
+    private async Task SelectInstallFilterAsync(FilterChip? chip)
     {
         if (chip is null)
         {
@@ -267,11 +289,11 @@ public sealed partial class ModelsViewModel : PageViewModel
             item.IsSelected = item.Key == chip.Key;
         }
 
-        ApplyFilters();
+        await ApplyFiltersAsync().ConfigureAwait(true);
     }
 
     [RelayCommand]
-    private void SelectKindFilter(FilterChip? chip)
+    private async Task SelectKindFilterAsync(FilterChip? chip)
     {
         if (chip is null)
         {
@@ -284,11 +306,11 @@ public sealed partial class ModelsViewModel : PageViewModel
             item.IsSelected = item.Key == chip.Key;
         }
 
-        ApplyFilters();
+        await ApplyFiltersAsync().ConfigureAwait(true);
     }
 
     [RelayCommand]
-    private void SelectLabFilter(FilterChip? chip)
+    private async Task SelectLabFilterAsync(FilterChip? chip)
     {
         if (chip is null)
         {
@@ -301,16 +323,16 @@ public sealed partial class ModelsViewModel : PageViewModel
             item.IsSelected = item.Key == chip.Key;
         }
 
-        ApplyFilters();
+        await ApplyFiltersAsync().ConfigureAwait(true);
     }
 
     [RelayCommand]
-    private void SetGrouping(string? grouping)
+    private async Task SetGroupingAsync(string? grouping)
     {
         Grouping = grouping == "lab" ? ModelGrouping.ByLab : ModelGrouping.ByKind;
         OnPropertyChanged(nameof(IsGroupedByKind));
         OnPropertyChanged(nameof(IsGroupedByLab));
-        ApplyFilters();
+        await ApplyFiltersAsync().ConfigureAwait(true);
     }
 
     [RelayCommand]
@@ -522,7 +544,11 @@ public sealed partial class ModelsViewModel : PageViewModel
             return;
         }
 
-        IsLoading = true;
+        // The shared catalogue is usually warm already (the overview loads it
+        // at startup); only show the full-page loader when flm list will really
+        // run, not for a cached read that returns immediately.
+        IsLoading = force || _catalog.LoadedAt is null;
+        var loaded = false;
         try
         {
             // The shared catalogue is already loaded after the first visit, so
@@ -533,7 +559,7 @@ public sealed partial class ModelsViewModel : PageViewModel
 
             CatalogPath = _modelPath.CurrentPath;
             BuildFilters();
-            ApplyFilters();
+            loaded = true;
         }
         catch (OperationCanceledException)
         {
@@ -547,6 +573,13 @@ public sealed partial class ModelsViewModel : PageViewModel
         finally
         {
             IsLoading = false;
+        }
+
+        if (loaded)
+        {
+            // Drop the full-page loader before appending cards, so the grid
+            // becomes visible and grows in batches instead of freezing.
+            await ApplyFiltersAsync(cancellationToken).ConfigureAwait(true);
         }
     }
 
@@ -617,8 +650,10 @@ public sealed partial class ModelsViewModel : PageViewModel
         }
     }
 
-    private void ApplyFilters()
+    private async Task ApplyFiltersAsync(CancellationToken cancellationToken = default)
     {
+        var generation = ++_filterGeneration;
+
         IEnumerable<FlmModel> query = _allModels;
 
         query = SelectedInstallFilter switch
@@ -660,12 +695,86 @@ public sealed partial class ModelsViewModel : PageViewModel
         var results = query.ToList();
 
         VisibleModels.Clear();
-        foreach (var model in results)
+        ResultSummary = $"{results.Count} 个模型";
+        IsEmpty = results.Count == 0;
+        IsLoadingCards = results.Count > 0;
+        LoadingText = results.Count > 0 ? $"正在载入 0/{results.Count}…" : string.Empty;
+
+        if (results.Count == 0)
         {
-            VisibleModels.Add(new ModelCardViewModel(model));
+            return;
         }
 
-        ResultSummary = $"{results.Count} 个模型";
+        // Give the empty grid one frame to show its loading state before the
+        // first card templates are realised.
+        await YieldToRenderAsync(cancellationToken).ConfigureAwait(true);
+
+        for (var start = 0; start < results.Count; start += CardBatchSize)
+        {
+            if (generation != _filterGeneration)
+            {
+                return;
+            }
+
+            var end = Math.Min(start + CardBatchSize, results.Count);
+            for (var index = start; index < end; index++)
+            {
+                VisibleModels.Add(GetOrCreateCard(results[index]));
+            }
+
+            if (generation != _filterGeneration)
+            {
+                return;
+            }
+
+            LoadingText = $"正在载入 {VisibleModels.Count}/{results.Count}…";
+
+            if (VisibleModels.Count < results.Count)
+            {
+                await YieldToRenderAsync(cancellationToken).ConfigureAwait(true);
+            }
+        }
+
+        if (generation == _filterGeneration)
+        {
+            IsLoadingCards = false;
+            LoadingText = string.Empty;
+        }
+    }
+
+    /// <summary>
+    /// Lets WPF render and process input between card batches. A plain
+    /// <c>Task.Delay</c> continuation runs at Normal priority, ahead of Render,
+    /// so the window can stay frozen through every batch even though the task
+    /// looked asynchronous. Off the UI thread (unit tests) it falls back to a
+    /// timer because no dispatcher is pumping.
+    /// </summary>
+    private static async Task YieldToRenderAsync(CancellationToken cancellationToken)
+    {
+        if (System.Windows.Application.Current is { } application
+            && application.Dispatcher.CheckAccess())
+        {
+            await application.Dispatcher.InvokeAsync(
+                static () => { },
+                System.Windows.Threading.DispatcherPriority.Background);
+            return;
+        }
+
+        await Task.Delay(1, cancellationToken).ConfigureAwait(true);
+    }
+
+    private ModelCardViewModel GetOrCreateCard(FlmModel model)
+    {
+        // Reuse the card view model across filter changes so its download
+        // progress and busy state survive a search or a chip click.
+        if (_cardCache.TryGetValue(model.Tag, out var card) && card.Model == model)
+        {
+            return card;
+        }
+
+        card = new ModelCardViewModel(model);
+        _cardCache[model.Tag] = card;
+        return card;
     }
 
     /// <summary>Applies a pull progress update from the download service.</summary>
