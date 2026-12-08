@@ -298,6 +298,24 @@ public sealed partial class SettingsViewModel : PageViewModel
     }
 
     [RelayCommand]
+    private void OpenLogFolder()
+    {
+        try
+        {
+            Directory.CreateDirectory(AppLog.Directory);
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = AppLog.Directory,
+                UseShellExecute = true,
+            });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        {
+            _notifications.Error("无法打开日志目录", ex.Message);
+        }
+    }
+
+    [RelayCommand]
     private void ToggleTheme() => _theme.Toggle();
 
     [RelayCommand]

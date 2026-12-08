@@ -122,7 +122,7 @@
             </Border>
 
             <!-- ============================================ stat cards -->
-            <UniformGrid Grid.Row="1" Columns="4" Margin="0,0,0,16">
+            <UniformGrid Grid.Row="1" Columns="5" Margin="0,0,0,16">
                 <!-- installed -->
                 <Border Style="{StaticResource Card}" Margin="0,0,10,0" Padding="15,14">
                     <StackPanel>
@@ -195,7 +195,30 @@
                                 </Border.Width>
                             </Border>
                         </Border>
-                        <TextBlock x:Name="NpuTrack" Text="{Binding NpuFootprint}" Style="{StaticResource FaintText}" Margin="0,7,0,0" />
+                        <TextBlock x:Name="NpuTrack"
+                                   Text="{Binding NpuFootprint}"
+                                   Style="{StaticResource FaintText}"
+                                   TextTrimming="CharacterEllipsis"
+                                   Margin="0,7,0,0" />
+                    </StackPanel>
+                </Border>
+
+                <!-- transcription activity -->
+                <Border Style="{StaticResource Card}" Margin="0,0,10,0" Padding="15,14">
+                    <StackPanel>
+                        <TextBlock Text="语音转写" Style="{StaticResource FaintText}" />
+                        <TextBlock Text="{Binding TranscriptionHeadline}" Style="{StaticResource StatValueText}" Margin="0,5,0,0" />
+                        <StackPanel Orientation="Horizontal" Margin="0,7,0,0">
+                            <Ellipse Width="6"
+                                     Height="6"
+                                     Margin="0,0,6,0"
+                                     VerticalAlignment="Center"
+                                     Fill="{DynamicResource GreenBrush}"
+                                     Visibility="{Binding IsTranscriptionRunning, Converter={StaticResource BoolToVisibility}}" />
+                            <TextBlock Text="{Binding TranscriptionDetail}"
+                                       Style="{StaticResource FaintText}"
+                                       TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
                     </StackPanel>
                 </Border>
 

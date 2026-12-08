@@ -68,13 +68,18 @@ public interface IFlmServerClient
         CancellationToken cancellationToken = default);
 }
 
-public sealed class FlmServerClient(HttpClient http) : IFlmServerClient
+public sealed class FlmServerClient(HttpClient http, HttpClient? transcriptionHttp = null) : IFlmServerClient
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNameCaseInsensitive = true,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
+
+    // Transcription has no server-side progress event: the response headers
+    // only arrive when the whole file is done, which can take far longer than
+    // the short timeout used for requests that must not hang.
+    private readonly HttpClient _transcriptionHttp = transcriptionHttp ?? http;
 
     private FlmServerOptions _options = new();
 
@@ -372,7 +377,7 @@ public sealed class FlmServerClient(HttpClient http) : IFlmServerClient
             Content = content,
         };
 
-        using var response = await http.SendAsync(
+        using var response = await _transcriptionHttp.SendAsync(
             httpRequest, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
 
         if (!response.IsSuccessStatusCode)

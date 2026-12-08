@@ -163,6 +163,9 @@ public sealed partial class TranscriptionViewModel : PageViewModel
 
     public bool CanTranscribe => HasAudioFile && SelectedModel is not null && !IsTranscribing;
 
+    /// <summary>Live stopwatch for the shell's transcription card; null when idle.</summary>
+    public TimeSpan? TranscriptionElapsed => _transcriptionStopwatch?.Elapsed;
+
     // ---------------------------------------------------------------- lifecycle
 
     protected override async Task OnFirstActivateAsync(CancellationToken cancellationToken)
@@ -362,6 +365,10 @@ public sealed partial class TranscriptionViewModel : PageViewModel
         var buffer = new System.Text.StringBuilder();
         _receivedSegments = 0;
 
+        _logger.LogInformation(
+            "Transcription start: model={Model}, file={File}, size={SizeMb:0.0} MB",
+            SelectedModel.Tag, AudioFileName, SafeFileSize(AudioFilePath));
+
         try
         {
             // The page works from a stopped server: load the selected speech
@@ -457,10 +464,22 @@ public sealed partial class TranscriptionViewModel : PageViewModel
                 savedPath is null
                     ? $"共 {Transcript.Length} 字符"
                     : $"共 {Transcript.Length} 字符 · 已保存 {Path.GetFileName(savedPath)}");
+
+            _logger.LogInformation(
+                "Transcription done: model={Model}, chars={Chars}, elapsed={Elapsed:0.0}s, saved={Saved}",
+                SelectedModel.Tag, Transcript.Length, _transcriptionStopwatch.Elapsed.TotalSeconds, savedPath);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (_transcriptionCts?.IsCancellationRequested == true)
         {
             StatusText = "已取消";
+        }
+        catch (OperationCanceledException ex)
+        {
+            // Not a user stop: the request died on its own. Report that instead
+            // of the misleading "已取消".
+            _logger.LogError(ex, "Transcription request was cancelled without a user request");
+            _notifications.Error("转写中断", "请求在等待结果时被中断，详情见日志。");
+            StatusText = "失败";
         }
         catch (AudioConversionException ex)
         {
@@ -531,6 +550,8 @@ public sealed partial class TranscriptionViewModel : PageViewModel
             Port = _serverHost.CurrentSettings?.Port ?? _client.Options.Port,
             Host = _serverHost.CurrentSettings?.Host ?? _client.Options.Host,
         };
+
+        _logger.LogInformation("Transcription needs serve: {Arguments}", string.Join(" ", settings.ToArguments()));
 
         var started = await _serverHost.StartAsync(settings, cancellationToken).ConfigureAwait(true);
         if (!started)
@@ -628,6 +649,18 @@ public sealed partial class TranscriptionViewModel : PageViewModel
     }
 
     /// <summary>Writes the finished transcript to the configured directory.</summary>
+    private static double SafeFileSize(string path)
+    {
+        try
+        {
+            return new FileInfo(path).Length / 1_000_000d;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return 0;
+        }
+    }
+
     private string? TryAutoSaveTranscript()
     {
         var directory = OutputDirectory.Trim();

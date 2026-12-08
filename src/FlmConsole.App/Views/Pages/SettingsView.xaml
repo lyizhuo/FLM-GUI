@@ -157,9 +157,20 @@
                             BorderThickness="0,0,0,0"
                             Padding="14,11"
                             CornerRadius="0,0,11,11">
-                        <TextBlock FontSize="11.5" TextWrapping="Wrap" Foreground="{DynamicResource AmberBrush}">
-                            <Run Text="FLM_LOG_CONTENT=1 会把提示词与输出写进日志。在共享机器上请保持关闭。" />
-                        </TextBlock>
+                        <Grid>
+                            <TextBlock FontSize="11.5"
+                                       TextWrapping="Wrap"
+                                       Margin="0,0,84,0"
+                                       Foreground="{DynamicResource AmberBrush}">
+                                <Run Text="FLM_LOG_CONTENT=1 会把提示词与输出写进日志。在共享机器上请保持关闭。" />
+                            </TextBlock>
+                            <Button HorizontalAlignment="Right"
+                                    VerticalAlignment="Center"
+                                    Style="{StaticResource GhostButton}"
+                                    Content="打开日志"
+                                    Command="{Binding OpenLogFolderCommand}"
+                                    ToolTip="打开 %LOCALAPPDATA%\FlmConsole\logs" />
+                        </Grid>
                     </Border>
                 </StackPanel>
             </Border>

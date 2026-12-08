@@ -27,6 +27,10 @@ public partial class App : Application
         var services = new ServiceCollection();
         ConfigureServices(services);
         _services = services.BuildServiceProvider();
+        _services.GetRequiredService<ILogger<App>>().LogInformation(
+            "FLM Console {Version} starting; log file: {LogPath}",
+            typeof(App).Assembly.GetName().Version?.ToString(3),
+            AppLog.FilePath);
 
         // The palette must be in place before any window renders.
         var theme = _services.GetRequiredService<IThemeService>();
@@ -216,6 +220,7 @@ public partial class App : Application
         services.AddLogging(builder =>
         {
             builder.AddDebug();
+            builder.AddProvider(new FileLoggerProvider());
             builder.SetMinimumLevel(LogLevel.Information);
         });
 
@@ -249,10 +254,16 @@ public partial class App : Application
         services.AddSingleton<IModelDownloadService, ModelDownloadService>();
         services.AddSingleton<IUpdateService>(sp => new UpdateService(
             sp.GetRequiredService<IFlmCli>(),
-            CreateHttpClient(),
+            CreateHttpClient(TimeSpan.FromMinutes(10)),
             sp.GetRequiredService<ILogger<UpdateService>>()));
 
-        services.AddSingleton<IFlmServerClient>(_ => new FlmServerClient(CreateHttpClient()));
+        // Transcription is the one call that can legitimately take tens of
+        // minutes: FLM answers only when the file is finished. Give it its own
+        // client without a timeout; the user can still stop it, and all other
+        // calls keep the short one.
+        services.AddSingleton<IFlmServerClient>(_ => new FlmServerClient(
+            CreateHttpClient(TimeSpan.FromMinutes(10)),
+            CreateHttpClient(Timeout.InfiniteTimeSpan)));
         services.AddSingleton<IFlmServerHost, FlmServerHost>();
 
         // ---- pages ----
@@ -269,13 +280,13 @@ public partial class App : Application
     }
 
     /// <summary>
-    /// A long-timeout client: local inference on a large model can take minutes,
-    /// and streaming requests are bounded by their own cancellation token.
+    /// A client with an explicit timeout: local inference on a large model can
+    /// take minutes, and streaming requests are bounded by their own token.
     /// </summary>
-    private static HttpClient CreateHttpClient() => new()
+    private static HttpClient CreateHttpClient(TimeSpan timeout) => new()
     {
         BaseAddress = new Uri("http://127.0.0.1:52625"),
-        Timeout = TimeSpan.FromMinutes(10),
+        Timeout = timeout,
         DefaultRequestHeaders =
         {
             { "User-Agent", "FlmConsole/0.1" },

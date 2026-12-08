@@ -174,6 +174,22 @@ public class ShellViewModelTests
     }
 
     [Fact]
+    public void TranscriptionCard_ShowsRunningAndIdleStates()
+    {
+        var shell = CreateShell();
+
+        shell.Overview.ApplyTranscription(true, "whisper-v3:turbo", TimeSpan.FromSeconds(12), "转写中… 12s");
+        Assert.Equal("转录中", shell.Overview.TranscriptionHeadline);
+        Assert.Equal("转写中… 12s", shell.Overview.TranscriptionDetail);
+        Assert.True(shell.Overview.IsTranscriptionRunning);
+
+        shell.Overview.ApplyTranscription(false, null, null, "完成");
+        Assert.Equal("空闲", shell.Overview.TranscriptionHeadline);
+        Assert.Equal("上次已完成", shell.Overview.TranscriptionDetail);
+        Assert.False(shell.Overview.IsTranscriptionRunning);
+    }
+
+    [Fact]
     public void SystemMetrics_FillEveryLoadCard()
     {
         var shell = CreateShell();

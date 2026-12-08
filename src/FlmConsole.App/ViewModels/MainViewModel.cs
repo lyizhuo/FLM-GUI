@@ -354,6 +354,11 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             _lastMetrics = metrics;
             ApplySystemMetrics(metrics);
             Overview.ApplySystemMetrics(metrics);
+            Overview.ApplyTranscription(
+                Transcription.IsTranscribing,
+                Transcription.SelectedModel?.Tag,
+                Transcription.TranscriptionElapsed,
+                Transcription.StatusText);
 
             IsNpuAvailable = metrics.NpuPresent;
             NpuChipText = metrics.NpuPercent is { } percent
@@ -437,6 +442,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         }
 
         IsServerRunning = state == ServerState.Running;
+        _logger.LogInformation("Server state: {State}", state);
         ServerStatusText = state switch
         {
             ServerState.Stopped => "已停止",

@@ -168,6 +168,21 @@ public class TranscriptionPreprocessingTests
     }
 
     [Fact]
+    public async Task Transcribe_ReportsAnInvoluntaryCancellationAsFailure()
+    {
+        // HttpClient reports its own timeout as TaskCanceledException; showing
+        // "已取消" made a long Whisper job look like the user stopped it.
+        var client = new RecordingClient { Failure = new TaskCanceledException("request timed out") };
+        var vm = CreateViewModel(client, new SilentNotifications());
+        vm.SelectedModel = new FlmModel { Tag = "whisper:1.5b", IsInstalled = true, IsSpeechRecognition = true };
+        vm.SetAudioFile(AacFixture);
+
+        await vm.TranscribeCommand.ExecuteAsync(null);
+
+        Assert.Equal("失败", vm.StatusText);
+    }
+
+    [Fact]
     public async Task Transcribe_StartsTheServerWhenItIsStopped()
     {
         var host = new StubServerHost();
@@ -252,6 +267,9 @@ public class TranscriptionPreprocessingTests
     {
         public List<TranscriptionRequest> Requests { get; } = [];
 
+        /// <summary>Thrown instead of yielding a result, for failure-path tests.</summary>
+        public Exception? Failure { get; init; }
+
         public FlmServerOptions Options { get; } = new();
 
         public void Reconfigure(FlmServerOptions options)
@@ -297,6 +315,11 @@ public class TranscriptionPreprocessingTests
             [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
             Requests.Add(request);
+            if (Failure is not null)
+            {
+                throw Failure;
+            }
+
             await Task.CompletedTask;
             yield return TranscriptionChunk.Final("测试文本");
         }
@@ -355,5 +378,6 @@ public class TranscriptionPreprocessingTests
         }
     }
 }
+
 
 
