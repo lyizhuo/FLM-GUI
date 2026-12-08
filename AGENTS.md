@@ -139,8 +139,8 @@ FLM-GUI/
 ├─ packaging/README.txt  ← 发布包内说明（@VERSION@ 由脚本替换）
 │
 └─ tests/
-   ├─ FlmConsole.Tests/   92 个（含真实 flm.exe 集成测试、音频容器嗅探）
-   └─ FlmConsole.UiTests/ 71 个（VM 行为、窗口尺寸、托盘菜单、配色对比度、负载读数、音频转换 + 真实对话/转写 E2E）
+   ├─ FlmConsole.Tests/   93 个（含真实 flm.exe 集成测试、音频容器嗅探）
+   └─ FlmConsole.UiTests/ 73 个（VM 行为、窗口尺寸、托盘菜单、配色对比度、负载读数、音频转换 + 真实对话/转写 E2E）
 ```
 
 ---
@@ -155,6 +155,8 @@ FLM-GUI/
   点击循环 NPU → iGPU → CPU → 内存；服务停着也照常显示
 - FLM 服务只补充「活动请求 / 队列」这类只有它知道的信息，不要用假 0% 顶替
   缺失读数；拿不到就显示「—」或「可用」
+- 第一行还有「语音转写」卡：空闲/转录中/上次完成或失败，转录中带状态行；
+  壳层每 2 秒从 `TranscriptionViewModel` 取状态，不要自己另做计时
 - 侧栏底部只放紧凑 chip，不放完整监控 —— 232px 太窄画不了曲线
 
 ### 模型库
@@ -170,6 +172,11 @@ FLM-GUI/
 - 输出目录非空时，转写完成**自动写盘**（同名自动编号）；目录留空才走「导出」对话框
 - 进度只用真实数据：转换为百分比；R2T2 流式为段数 + 已用时；整文件没有服务端进度，
   只显示已用时（不要编造百分比）
+- **整文件转写没有超时**：`FlmServerClient` 给转写单独用无限超时的 HttpClient
+  （1 小时 50 分的 Whisper 任务会跑十几分钟，普通 10 分钟超时会把任务杀掉并误报「已取消」）。
+  只有用户点停止才是「已取消」；请求自行中断显示「失败」并写日志
+- 应用日志：`%LOCALAPPDATA%\FlmConsole\logs\flm-console.log`（5 MB 轮换），
+  设置页「打开日志」可打开；记录启动、服务状态、转写开始/结束/异常，不记录转录正文
 - 结果框内部滚动（`MaxHeight=540`），长文本不能把窗口顶高
 - 「分块大小」在模型支持流式时**始终占位**、仅用 `IsEnabled` 跟随开关，
   否则开关切换会改变卡片高度、连带页面滚动条与宽度抖动
@@ -264,9 +271,9 @@ src/FlmConsole.App/bin/Debug/net10.0-windows/FlmConsole.exe --render-snapshots /
 ### 7.2 测试
 
 ```bash
-dotnet test FlmConsole.sln -m:1                 # 全部 163 个（92 Core + 71 UI）
-dotnet test tests/FlmConsole.Tests              # 92 个，含真实 flm.exe
-dotnet test tests/FlmConsole.UiTests            # 71 个，含真实对话/转写 E2E
+dotnet test FlmConsole.sln -m:1                 # 全部 166 个（93 Core + 73 UI）
+dotnet test tests/FlmConsole.Tests              # 93 个，含真实 flm.exe
+dotnet test tests/FlmConsole.UiTests            # 73 个，含真实对话/转写 E2E
 ```
 
 **必须串行，而且要跨项目串行**：
@@ -308,7 +315,7 @@ dotnet test tests/FlmConsole.UiTests
 - 设备接口降级（`/api/npu/status`：可用状态 + 活动请求）
 - 设置项不再是假开关：主题、ModelScope、启动检查更新、更新前停服务
 - Release 自包含包 `artifacts/FLM-Console-0.1.10-win-x64.zip`（74.7 MB exe）
-- 163 个测试全绿（含真实对话/流式转写 E2E、m4a→WAV 转换、Windows 负载采样）
+- 166 个测试全绿（含真实对话/流式转写 E2E、m4a→WAV 转换、Windows 负载采样）
 - 默认窗口 1100×720 DIP，按工作区收缩并记住上次大小
 - 语音转写可设置输出目录：导出直接写盘、重名自动编号；路径持久化
 - 模型库切页缓存 + 分批加载；loading/empty 占位；切回实测 27ms
@@ -323,6 +330,8 @@ dotnet test tests/FlmConsole.UiTests
 - 语音转写支持 m4a/aac/wma/mp4 等 FLM 不认识的格式：本地转 16 kHz WAV 后再上传，
   带转换进度、临时文件清理和可读的错误提示（NAudio + Media Foundation）
 - 转写页服务未运行时自动按选中 ASR 模型启动 `flm serve`；输出目录非空时完成即自动保存
+- 长音频转写不再被 10 分钟 HTTP 超时误杀；用户取消与请求中断分开显示
+- 总览第一行增加「语音转写」卡（空闲/转录中/上次结果）；应用日志落盘并可在设置页打开
 - 负载读数接入 Windows：DXCore + PDH 读 NPU/iGPU，`GetSystemTimes` 读 CPU，
   `GlobalMemoryStatusEx` 读内存；2 秒后台采样，不依赖 FLM 版本
 - 转换临时文件可配置目录、可开启保留；存储页显示占用并支持立即清理
@@ -358,6 +367,7 @@ dotnet test tests/FlmConsole.UiTests
 | 音频格式判定 / 本地转换 | `Core/Audio/AudioContainerSniffer.cs` + `App/Services/AudioPreprocessor.cs`（Media Foundation，别换成 ffmpeg） |
 | 转换目录 / 保留 / 清理 | `App/Services/AudioConversionFiles.cs` + `StorageViewModel`（存储与路径页） |
 | 系统负载读数 | `App/Services/SystemMetricsSampler.cs`（DXCore + PDH，别用假 0%） |
+| 应用日志 | `App/Services/AppLog.cs`（`%LOCALAPPDATA%\FlmConsole\logs`，5 MB 轮换） |
 | HTTP 端口重配 | `Core/Http/FlmServerClient.cs` 的 `Endpoint()` / `Reconfigure()`（绝对 URI） |
 | 后台事件 marshal | `App/ViewModels/MainViewModel.cs` 的 `_dispatcher` 分发 |
 | 模型类型判定 | `Core/Catalog/FlmModelParser.cs` |
@@ -374,6 +384,7 @@ dotnet test tests/FlmConsole.UiTests
 | 对比度回归 | `tests/FlmConsole.UiTests/PaletteContrastTests.cs`（≥4.5:1） |
 | 卡片自适应 | `App/Controls/AutoFillPanel.cs` |
 | 原型设计依据 | `RESEARCH.md`（完整接口调研） |
+
 
 
 
