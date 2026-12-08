@@ -72,7 +72,20 @@ GUI 在转写前把不支持的文件转成 16 kHz 单声道 WAV：`Core/Audio/A
 这是系统自带能力，不要换成打包 ffmpeg（发布包会 +78–171 MB，还带来 LGPL 义务）。
 不要把 m4a 直接交给 FLM，也不要只按扩展名判断格式。
 
-### 2.5 技术栈约束
+### 2.5 系统负载读数（不依赖 FLM）
+
+FLM v1.0.14 没有负载接口（v1.0.15 才加 `/v1/flm/devices`），所以 GUI 直接读 Windows：
+
+| 指标 | 接口 |
+|---|---|
+| NPU / iGPU | DXCore 枚举硬件适配器拿 LUID（NPU 用 `DXCORE_HARDWARE_TYPE_ATTRIBUTE_NPU`）+ PDH `\GPU Engine(*)\Utilization Percentage`；每个引擎按进程求和，再取该适配器最忙的引擎 —— 与任务管理器同源 |
+| CPU | `GetSystemTimes` 两次采样求差值 |
+| 内存 | `GlobalMemoryStatusEx` |
+
+实测 qwen3:0.6b 推理时 NPU 引擎读数约 85%。采样在后台线程每 2 秒一次，**服务停着也照采**；
+PDH 第一次采集没有基线，要等第二次才有百分比。依赖 Vanara.PInvoke.DXCore / Pdh（MIT）。
+
+### 2.6 技术栈约束
 
 | 项 | 决定 | 原因 |
 |---|---|---|
@@ -127,7 +140,7 @@ FLM-GUI/
 │
 └─ tests/
    ├─ FlmConsole.Tests/   92 个（含真实 flm.exe 集成测试、音频容器嗅探）
-   └─ FlmConsole.UiTests/ 61 个（VM 行为、窗口尺寸、托盘菜单、配色对比度、导出、音频转换 + 真实对话/转写 E2E）
+   └─ FlmConsole.UiTests/ 69 个（VM 行为、窗口尺寸、托盘菜单、配色对比度、负载读数、音频转换 + 真实对话/转写 E2E）
 ```
 
 ---
@@ -138,9 +151,10 @@ FLM-GUI/
 - **启动控制面板在首位**：按类型列槽位，选完一键启动（可操作性优先于展示）
 - 每个槽位都有显式「不加载」，默认就是它；至少选一个模型才能启动，
   不要默认给每种已安装类型都选中
-- 监控卡：NPU/iGPU/内存三视图切换，带 sparkline
-- **v1.0.14 的现实**：没有利用率接口，NPU 卡显示「可用/占用 + 活动请求」，
-  不要伪造 0%；GPU/内存系列在拿到真实读数前显示「设备读数不可用」
+- 监控卡：CPU / iGPU / 内存 / NPU 四项都读 Windows（见 2.5），侧栏卡片
+  点击循环 NPU → iGPU → CPU → 内存；服务停着也照常显示
+- FLM 服务只补充「活动请求 / 队列」这类只有它知道的信息，不要用假 0% 顶替
+  缺失读数；拿不到就显示「—」或「可用」
 - 侧栏底部只放紧凑 chip，不放完整监控 —— 232px 太窄画不了曲线
 
 ### 模型库
@@ -151,6 +165,15 @@ FLM-GUI/
 ### 语音转写
 - **不要加顶部说明横幅**（用户明确要求删掉，页面自己能表达清楚）
 - 流式开关在模型不支持时禁用，旁边用 `StreamHint` 说明原因
+- 服务没启动时也能点「开始转写」：页面按选中的 ASR 模型自己拉起 `flm serve -a <tag>`，
+  不要再要求用户先回首页
+- 输出目录非空时，转写完成**自动写盘**（同名自动编号）；目录留空才走「导出」对话框
+- 进度只用真实数据：转换为百分比；R2T2 流式为段数 + 已用时；整文件没有服务端进度，
+  只显示已用时（不要编造百分比）
+- 结果框内部滚动（`MaxHeight=540`），长文本不能把窗口顶高
+- 「分块大小」在模型支持流式时**始终占位**、仅用 `IsEnabled` 跟随开关，
+  否则开关切换会改变卡片高度、连带页面滚动条与宽度抖动
+- 转换临时文件默认请求结束即删除；目录、保留开关、占用和手动清理在「存储与路径」页
 
 ### 对话
 - 采样参数收在 popover，徽标显示"默认 / N 项修改"
@@ -241,9 +264,9 @@ src/FlmConsole.App/bin/Debug/net10.0-windows/FlmConsole.exe --render-snapshots /
 ### 7.2 测试
 
 ```bash
-dotnet test FlmConsole.sln -m:1                 # 全部 153 个（92 Core + 61 UI）
+dotnet test FlmConsole.sln -m:1                 # 全部 161 个（92 Core + 69 UI）
 dotnet test tests/FlmConsole.Tests              # 92 个，含真实 flm.exe
-dotnet test tests/FlmConsole.UiTests            # 61 个，含真实对话/转写 E2E
+dotnet test tests/FlmConsole.UiTests            # 69 个，含真实对话/转写 E2E
 ```
 
 **必须串行，而且要跨项目串行**：
@@ -285,7 +308,7 @@ dotnet test tests/FlmConsole.UiTests
 - 设备接口降级（`/api/npu/status`：可用状态 + 活动请求）
 - 设置项不再是假开关：主题、ModelScope、启动检查更新、更新前停服务
 - Release 自包含包 `artifacts/FLM-Console-0.1.7-win-x64.zip`（73.6 MB exe）
-- 153 个测试全绿（含真实对话/流式转写 E2E、m4a→WAV 转换）
+- 161 个测试全绿（含真实对话/流式转写 E2E、m4a→WAV 转换、Windows 负载采样）
 - 默认窗口 1100×720 DIP，按工作区收缩并记住上次大小
 - 语音转写可设置输出目录：导出直接写盘、重名自动编号；路径持久化
 - 模型库切页缓存 + 分批加载；loading/empty 占位；切回实测 27ms
@@ -299,13 +322,15 @@ dotnet test tests/FlmConsole.UiTests
   端口重配不再改 BaseAddress；真实启动 qwen3:0.6b → 停止全流程已跑通
 - 语音转写支持 m4a/aac/wma/mp4 等 FLM 不认识的格式：本地转 16 kHz WAV 后再上传，
   带转换进度、临时文件清理和可读的错误提示（NAudio + Media Foundation）
+- 转写页服务未运行时自动按选中 ASR 模型启动 `flm serve`；输出目录非空时完成即自动保存
+- 负载读数接入 Windows：DXCore + PDH 读 NPU/iGPU，`GetSystemTimes` 读 CPU，
+  `GlobalMemoryStatusEx` 读内存；2 秒后台采样，不依赖 FLM 版本
+- 转换临时文件可配置目录、可开启保留；存储页显示占用并支持立即清理
 
 ### 未完成
 1. **折叠侧栏的视觉未验收**（原因见 7.1 的警告；需要别的截图手段）
 2. **FLM Console 自更新未实现**（缺发布源；设置页明确写「仅本地构建」）
-3. **iGPU / 内存监视** 仍无真实数据源；当前显示「设备读数不可用」。
-   若要做，需要单独的 Windows 计数器实现，不能继续假装 FLM 有这接口。
-4. 发布包未签名（SmartScreen 会提示）
+3. 发布包未签名（SmartScreen 会提示）
 
 ### 工作区状态
 
@@ -331,6 +356,8 @@ dotnet test tests/FlmConsole.UiTests
 | FLM 输出解析 | `Core/Cli/AnsiLineSplitter.cs`（pull 进度靠它） |
 | 音频上传 | `Core/Http/FlmServerClient.cs` 的 `TranscribeAsync`（手写 multipart，别动） |
 | 音频格式判定 / 本地转换 | `Core/Audio/AudioContainerSniffer.cs` + `App/Services/AudioPreprocessor.cs`（Media Foundation，别换成 ffmpeg） |
+| 转换目录 / 保留 / 清理 | `App/Services/AudioConversionFiles.cs` + `StorageViewModel`（存储与路径页） |
+| 系统负载读数 | `App/Services/SystemMetricsSampler.cs`（DXCore + PDH，别用假 0%） |
 | HTTP 端口重配 | `Core/Http/FlmServerClient.cs` 的 `Endpoint()` / `Reconfigure()`（绝对 URI） |
 | 后台事件 marshal | `App/ViewModels/MainViewModel.cs` 的 `_dispatcher` 分发 |
 | 模型类型判定 | `Core/Catalog/FlmModelParser.cs` |
@@ -347,4 +374,5 @@ dotnet test tests/FlmConsole.UiTests
 | 对比度回归 | `tests/FlmConsole.UiTests/PaletteContrastTests.cs`（≥4.5:1） |
 | 卡片自适应 | `App/Controls/AutoFillPanel.cs` |
 | 原型设计依据 | `RESEARCH.md`（完整接口调研） |
+
 

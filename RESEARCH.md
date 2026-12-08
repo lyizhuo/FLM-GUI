@@ -175,6 +175,22 @@ data: [DONE]
 
 ---
 
+### 转写页与负载（GUI 侧实现，v0.1.9 起）
+
+- **自动启动服务**：转写页在服务停止时按选中的 ASR 模型执行
+  `flm serve -a <tag>`，不需要先回总览页；服务已在运行时不重启。
+- **自动保存**：输出目录非空时，转写成功即写入该目录（同名自动编号）；
+  为空才走“导出”对话框。
+- **进度**：转换为真实百分比；R2T2 流式为段数 + 已用时；整文件请求 FLM
+  没有进度事件，只显示已用时，不伪造百分比。
+- **转换临时文件**：默认 `%TEMP%\FlmConsole\audio`，请求结束即删；目录可在
+  「存储与路径」页修改，可开启保留（最多 7 天，可手动清理）。
+- **系统负载**：CPU 用 `GetSystemTimes`、内存用 `GlobalMemoryStatusEx`、
+  NPU/iGPU 用 DXCore LUID + PDH `\GPU Engine(*)\Utilization Percentage`。
+  2 秒采样，服务停止也照采；PDH 第一次采集没有基线。
+
+---
+
 ## 五、模型目录结构
 
 `model_list.json` 结构：`{ model_path, models: { family: { size: entry } } }`，
