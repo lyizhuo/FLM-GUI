@@ -420,6 +420,45 @@
                     <StackPanel Orientation="Horizontal"
                                 HorizontalAlignment="Right"
                                 VerticalAlignment="Center">
+                        <Border Margin="0,0,10,0"
+                                Padding="9,4"
+                                CornerRadius="10"
+                                BorderThickness="1"
+                                VerticalAlignment="Center"
+                                Visibility="{Binding IsTranscriptionChipVisible, Converter={StaticResource BoolToVisibility}}">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Setter Property="Background" Value="{DynamicResource AmberBgBrush}" />
+                                    <Setter Property="BorderBrush" Value="{DynamicResource AmberBorderBrush}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding TranscriptionChipDone}" Value="True">
+                                            <Setter Property="Background" Value="{DynamicResource GreenBgBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource GreenBorderBrush}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding TranscriptionChipFailed}" Value="True">
+                                            <Setter Property="Background" Value="{DynamicResource RedBgBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource RedBorderBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <TextBlock Text="{Binding TranscriptionChipText}" FontSize="10" FontWeight="SemiBold">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Foreground" Value="{DynamicResource AmberBrush}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding TranscriptionChipDone}" Value="True">
+                                                <Setter Property="Foreground" Value="{DynamicResource GreenBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding TranscriptionChipFailed}" Value="True">
+                                                <Setter Property="Foreground" Value="{DynamicResource RedBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </Border>
+
                         <Border Style="{StaticResource PillBorder}"
                                 Background="{DynamicResource BgSubtleBrush}"
                                 BorderBrush="{DynamicResource BorderBrush}"

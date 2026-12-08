@@ -364,6 +364,13 @@ public sealed partial class ServerViewModel : PageViewModel
             return;
         }
 
+        // Device polling is once every two seconds and would otherwise be the
+        // only thing visible in the log while a long job runs.
+        if (line.Contains("/api/npu/status", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
         if (!_dispatcher.CheckAccess())
         {
             _dispatcher.BeginInvoke(new Action(() => AppendLog(line)));

@@ -111,17 +111,6 @@ public sealed partial class OverviewViewModel(
     [ObservableProperty]
     private string _memoryFootprint = "—";
 
-    // ---- transcription activity (set by the shell every poll) ----
-
-    [ObservableProperty]
-    private string _transcriptionHeadline = "空闲";
-
-    [ObservableProperty]
-    private string _transcriptionDetail = "未开始";
-
-    [ObservableProperty]
-    private bool _isTranscriptionRunning;
-
     private string? _npuName;
     private bool _npuAvailable;
     private int _activeRequests;
@@ -308,27 +297,6 @@ public sealed partial class OverviewViewModel(
         RefreshNpuFootprint();
     }
 
-    /// <summary>Called by the shell while the transcription page is working.</summary>
-    public void ApplyTranscription(bool running, string? model, TimeSpan? elapsed, string status)
-    {
-        IsTranscriptionRunning = running;
-
-        if (running)
-        {
-            TranscriptionHeadline = "转录中";
-            TranscriptionDetail = status;
-            return;
-        }
-
-        TranscriptionHeadline = "空闲";
-        TranscriptionDetail = status switch
-        {
-            "完成" => "上次已完成",
-            "失败" or "转换失败" or "启动失败" => "上次失败",
-            _ => "未开始",
-        };
-    }
-
     /// <summary>Called by the shell when FLM's own device snapshot arrives.</summary>
     public void ApplyDeviceSnapshot(DeviceSnapshot? snapshot)
     {
@@ -506,7 +474,6 @@ public sealed partial class OverviewViewModel(
         IsStartingService = true;
         try
         {
-            RecordActivity($"启动：{settings.ToCommandLine()}");
             var ok = await serverHost.StartAsync(settings).ConfigureAwait(true);
 
             if (ok)

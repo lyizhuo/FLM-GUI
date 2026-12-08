@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Windows;
 using System.Collections.ObjectModel;
 using System.Windows.Threading;
@@ -149,6 +150,8 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
         _theme.ThemeChanged += (_, _) => OnPropertyChanged(nameof(IsDarkTheme));
         _serverHost.StateChanged += OnServerStateChanged;
+        _serverHost.LogReceived += OnServerLogReceived;
+        Transcription.PropertyChanged += OnTranscriptionPropertyChanged;
         _notifications.Raised += OnToastRaised;
         _downloads.ProgressChanged += OnDownloadProgress;
     }
@@ -206,6 +209,23 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     [ObservableProperty]
     private bool _isNpuAvailable;
+
+    // ---- top-bar transcription chip ----
+
+    [ObservableProperty]
+    private bool _isTranscriptionChipVisible;
+
+    [ObservableProperty]
+    private string _transcriptionChipText = "转录中";
+
+    [ObservableProperty]
+    private bool _transcriptionChipDone;
+
+    [ObservableProperty]
+    private bool _transcriptionChipFailed;
+
+    private DispatcherTimer? _chipTimer;
+    private bool _lastTranscribing;
 
     /// <summary>
     /// Which reading the rail's performance card shows. Clicking the card
@@ -331,6 +351,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     public async Task InitializeAsync()
     {
+        RecordActivity("应用启动");
         UpdateFooter();
         await NavigateAsync(Navigation[0]).ConfigureAwait(true);
         _deviceTimer.Start();
@@ -354,11 +375,6 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             _lastMetrics = metrics;
             ApplySystemMetrics(metrics);
             Overview.ApplySystemMetrics(metrics);
-            Overview.ApplyTranscription(
-                Transcription.IsTranscribing,
-                Transcription.SelectedModel?.Tag,
-                Transcription.TranscriptionElapsed,
-                Transcription.StatusText);
             Transcription.UpdateNpuLoad(metrics.NpuPercent);
 
             IsNpuAvailable = metrics.NpuPresent;
@@ -453,6 +469,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
         IsServerRunning = state == ServerState.Running;
         _logger.LogInformation("Server state: {State}", state);
+        RecordServerState(state);
         ServerStatusText = state switch
         {
             ServerState.Stopped => "已停止",
@@ -526,7 +543,158 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         }
 
         Models.ApplyDownloadProgress(progress);
+        if (progress.State is DownloadState.Completed or DownloadState.Failed)
+        {
+            RecordActivity(progress.State == DownloadState.Completed
+                ? $"下载完成 · {progress.Tag}"
+                : $"下载失败 · {progress.Tag}");
+        }
     }
+
+    private void RecordServerState(ServerState state)
+    {
+        switch (state)
+        {
+            case ServerState.Starting:
+                RecordActivity("服务启动中");
+                break;
+            case ServerState.Running:
+                RecordActivity(_serverHost.CurrentSettings is { } settings
+                    ? $"服务已启动 · {settings.ToCommandLine()}"
+                    : "服务已启动");
+                break;
+            case ServerState.Stopping:
+                RecordActivity("服务停止中");
+                break;
+            case ServerState.Stopped:
+                RecordActivity("服务已停止");
+                break;
+            case ServerState.Failed:
+                RecordActivity("服务启动失败");
+                break;
+        }
+    }
+
+    /// <summary>Model lifecycle lines from flm's stdout that belong in the feed.</summary>
+    private void OnServerLogReceived(object? sender, FlmOutputLine line)
+    {
+        var text = line.Text.Trim();
+        if (text.Length == 0)
+        {
+            return;
+        }
+
+        if (text.Contains("Transforming audio", StringComparison.OrdinalIgnoreCase))
+        {
+            RecordActivity("转写请求处理中");
+        }
+        else if (text.Contains("Loading model", StringComparison.OrdinalIgnoreCase))
+        {
+            var detail = text[(text.IndexOf(':') + 1)..].Trim();
+            RecordActivity($"模型加载 · {Shorten(detail, 60)}");
+        }
+        else if (text.Contains("Error", StringComparison.OrdinalIgnoreCase) ||
+                 text.Contains("Warning", StringComparison.OrdinalIgnoreCase) ||
+                 text.Contains("failed", StringComparison.OrdinalIgnoreCase))
+        {
+            RecordActivity($"服务警告 · {Shorten(text, 60)}");
+        }
+    }
+
+    private void OnTranscriptionPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(TranscriptionViewModel.IsTranscribing) or nameof(TranscriptionViewModel.StatusText))
+        {
+            UpdateTranscriptionChip();
+        }
+    }
+
+    private void UpdateTranscriptionChip()
+    {
+        if (Transcription.IsTranscribing)
+        {
+            if (!_lastTranscribing)
+            {
+                _lastTranscribing = true;
+                ShowTranscriptionChip("转录中", done: false, failed: false, hideAfter: null);
+                RecordActivity($"转写开始 · {Transcription.SelectedModel?.Tag} · {Transcription.AudioFileName}");
+            }
+
+            return;
+        }
+
+        if (!_lastTranscribing)
+        {
+            return;
+        }
+
+        _lastTranscribing = false;
+        switch (Transcription.StatusText)
+        {
+            case "完成":
+                ShowTranscriptionChip("转录完成", done: true, failed: false, hideAfter: TimeSpan.FromSeconds(8));
+                RecordActivity(Transcription.TranscriptionElapsed is { } elapsed
+                    ? $"转写完成 · {Transcription.Transcript.Length} 字符 · {elapsed.TotalSeconds:0}s"
+                    : $"转写完成 · {Transcription.Transcript.Length} 字符");
+                break;
+            case "失败" or "转换失败" or "启动失败":
+                ShowTranscriptionChip("转录失败", done: false, failed: true, hideAfter: TimeSpan.FromSeconds(8));
+                RecordActivity($"转写失败 · {Transcription.SelectedModel?.Tag}");
+                break;
+            case "已取消":
+                HideTranscriptionChip();
+                RecordActivity("转写已取消");
+                break;
+            default:
+                HideTranscriptionChip();
+                break;
+        }
+    }
+
+    private void ShowTranscriptionChip(string text, bool done, bool failed, TimeSpan? hideAfter)
+    {
+        _chipTimer?.Stop();
+        TranscriptionChipText = text;
+        TranscriptionChipDone = done;
+        TranscriptionChipFailed = failed;
+        IsTranscriptionChipVisible = true;
+
+        if (hideAfter is { } delay)
+        {
+            _chipTimer = new DispatcherTimer { Interval = delay };
+            _chipTimer.Tick += (_, _) =>
+            {
+                _chipTimer.Stop();
+                IsTranscriptionChipVisible = false;
+            };
+            _chipTimer.Start();
+        }
+    }
+
+    private void HideTranscriptionChip()
+    {
+        _chipTimer?.Stop();
+        IsTranscriptionChipVisible = false;
+    }
+
+    private void RecordActivity(string line)
+    {
+        if (_dispatcher.HasShutdownStarted)
+        {
+            return;
+        }
+
+        if (!_dispatcher.CheckAccess())
+        {
+            _dispatcher.BeginInvoke(new Action(() => Overview.RecordActivity(line)), DispatcherPriority.DataBind);
+            return;
+        }
+
+        Overview.RecordActivity(line);
+    }
+
+    private static string Shorten(string text, int maxLength) =>
+        text.Length <= maxLength ? text : text[..maxLength] + "…";
 
     private void UpdateFooter()
     {

@@ -182,6 +182,9 @@ public sealed partial class SettingsViewModel : PageViewModel
     [ObservableProperty]
     private bool _stopServerBeforeUpdate = true;
 
+    /// <summary>Where the durable log lives, shown in the diagnostics card.</summary>
+    public string LogDirectory => AppLog.Directory;
+
     // ---------------------------------------------------------------- commands
 
     [RelayCommand]

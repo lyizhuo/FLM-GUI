@@ -9,6 +9,7 @@ using FlmConsole.Core.Catalog;
 using FlmConsole.Core.Cli;
 using FlmConsole.Core.Hosting;
 using FlmConsole.Core.Http;
+using FlmConsole.Core.Models;
 using FlmConsole.Core.Server;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -174,19 +175,33 @@ public class ShellViewModelTests
     }
 
     [Fact]
-    public void TranscriptionCard_ShowsRunningAndIdleStates()
+    public void TopBarChip_TracksTranscriptionState()
     {
         var shell = CreateShell();
 
-        shell.Overview.ApplyTranscription(true, "whisper-v3:turbo", TimeSpan.FromSeconds(12), "转写中… 12s");
-        Assert.Equal("转录中", shell.Overview.TranscriptionHeadline);
-        Assert.Equal("转写中… 12s", shell.Overview.TranscriptionDetail);
-        Assert.True(shell.Overview.IsTranscriptionRunning);
+        Assert.False(shell.IsTranscriptionChipVisible);
 
-        shell.Overview.ApplyTranscription(false, null, null, "完成");
-        Assert.Equal("空闲", shell.Overview.TranscriptionHeadline);
-        Assert.Equal("上次已完成", shell.Overview.TranscriptionDetail);
-        Assert.False(shell.Overview.IsTranscriptionRunning);
+        shell.Transcription.SelectedModel = new FlmModel
+        {
+            Tag = "whisper-v3:turbo",
+            IsInstalled = true,
+            IsSpeechRecognition = true,
+        };
+        shell.Transcription.AudioFileName = "meeting.m4a";
+        shell.Transcription.IsTranscribing = true;
+
+        Assert.True(shell.IsTranscriptionChipVisible);
+        Assert.Equal("转录中", shell.TranscriptionChipText);
+        Assert.False(shell.TranscriptionChipDone);
+        Assert.Contains(shell.Overview.RecentActivity, line => line.Contains("转写开始"));
+
+        shell.Transcription.StatusText = "完成";
+        shell.Transcription.IsTranscribing = false;
+
+        Assert.True(shell.IsTranscriptionChipVisible);
+        Assert.Equal("转录完成", shell.TranscriptionChipText);
+        Assert.True(shell.TranscriptionChipDone);
+        Assert.Contains(shell.Overview.RecentActivity, line => line.Contains("转写完成"));
     }
 
     [Fact]
@@ -432,6 +447,7 @@ public class ShellViewModelTests
         }
     }
 }
+
 
 
 
