@@ -118,6 +118,9 @@
         <p id="viewSub">FastFlowLM 运行时、模型与服务的集中控制台</p>
       </div>
       <div class="topbar__actions">
+        <!-- realtime activity replaces the old NPU chip: transcription and
+             model pulls only, gone when nothing is running -->
+        <div class="activity-dock" id="activityDock" aria-live="polite"></div>
         <button class="btn btn--icon" id="themeBtn" title="切换主题" aria-label="切换主题">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M20 14.5A8.5 8.5 0 019.5 4a8.5 8.5 0 1010.5 10.5z"/></svg>
         </button>

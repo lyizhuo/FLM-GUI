@@ -382,6 +382,119 @@ a:hover { text-decoration: underline; }
 
 .topbar__actions { display: flex; align-items: center; gap: 7px; }
 
+/* realtime activity: replaces the old always-on NPU chip. One compact card
+   per running kind (transcription, model pull), hidden when idle. */
+.activity-dock { display: flex; align-items: center; gap: 8px; margin-right: 2px; }
+.activity-dock:empty { display: none; }
+
+.activity {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 176px;
+  max-width: 238px;
+  height: 42px;
+  padding: 6px 10px 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  box-shadow: var(--shadow-xs);
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.activity:hover { box-shadow: var(--shadow-sm); }
+
+.activity__icon {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  color: var(--text-soft);
+}
+.activity__icon svg { width: 13px; height: 13px; }
+
+.activity__body { min-width: 0; flex: 1; }
+.activity__title {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+  color: var(--text-strong);
+}
+.activity__time {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+.activity__detail {
+  margin-top: 1px;
+  font-size: 10.5px;
+  line-height: 1.3;
+  color: var(--text-soft);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.activity__bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: color-mix(in srgb, var(--border) 55%, transparent);
+}
+.activity__bar i {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--blue);
+  transition: width .3s linear;
+}
+
+.activity--amber { background: var(--amber-bg); border-color: var(--amber-border); }
+.activity--amber .activity__icon,
+.activity--amber .activity__detail { color: var(--amber); }
+.activity--amber .activity__bar i { background: var(--amber); }
+
+.activity--blue { background: var(--blue-bg); border-color: var(--blue-border); }
+.activity--blue .activity__icon,
+.activity--blue .activity__detail { color: var(--blue); }
+.activity--blue .activity__bar i { background: var(--blue); }
+
+.activity--green { background: var(--green-bg); border-color: var(--green-border); }
+.activity--green .activity__icon,
+.activity--green .activity__detail { color: var(--green); }
+.activity--green .activity__bar i { background: var(--green); }
+
+.activity--red { background: var(--red-bg); border-color: var(--red-border); }
+.activity--red .activity__icon,
+.activity--red .activity__detail { color: var(--red); }
+.activity--red .activity__bar i { background: var(--red); }
+
+.activity--spin .activity__icon svg { animation: spin 1.15s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.activity--indeterminate .activity__bar i {
+  width: 38%;
+  animation: activity-sweep 1.5s ease-in-out infinite;
+}
+@keyframes activity-sweep {
+  0% { transform: translateX(-120%); }
+  100% { transform: translateX(300%); }
+}
+
+
 .viewport {
   flex: 1;
   min-height: 0;

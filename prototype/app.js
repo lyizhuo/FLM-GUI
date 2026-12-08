@@ -95,6 +95,102 @@
     }, 3400);
   }
 
+  // --------------------------------------------------------- realtime activity
+  //
+  // The top-right slot used to be a permanent NPU chip. It now carries short
+  // notifications for work the user started: transcription and model pulls.
+  // Nothing running means nothing in the top bar at all.
+
+  const ACTIVITY_ICONS = {
+    spinner:
+      '<path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v4.6h-4.6"/>',
+    download:
+      '<path d="M12 3v11"/><path d="M7.5 10L12 14.5 16.5 10"/><path d="M4 19h16"/>',
+    check: '<path d="M5 12l4.2 4.2L19 7"/>',
+    alert:
+      '<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5"/><circle cx="12" cy="16.4" r=".7" fill="currentColor" stroke="none"/>',
+  };
+
+  const activityItems = new Map();
+  const activityTimers = new Map();
+
+  function renderActivity() {
+    const dock = $('#activityDock');
+    if (!dock) return;
+
+    dock.innerHTML = '';
+    activityItems.forEach((item, key) => {
+      const card = document.createElement('div');
+      card.className =
+        'activity activity--' + item.tone +
+        (item.spin ? ' activity--spin' : '') +
+        (item.indeterminate ? ' activity--indeterminate' : '');
+      card.dataset.goto = item.goto || 'overview';
+
+      const progressStyle = typeof item.progress === 'number'
+        ? ' style="width:' + Math.max(0, Math.min(100, item.progress)) + '%"'
+        : '';
+
+      card.innerHTML =
+        '<div class="activity__icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
+        'stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+        (ACTIVITY_ICONS[item.icon] || ACTIVITY_ICONS.spinner) + '</svg></div>' +
+        '<div class="activity__body">' +
+          '<div class="activity__title"><span></span>' +
+          (item.time ? '<span class="activity__time">' + item.time + '</span>' : '') +
+          '</div>' +
+          '<div class="activity__detail"></div>' +
+        '</div>' +
+        '<div class="activity__bar"><i' + progressStyle + '></i></div>';
+
+      // Text is assigned rather than interpolated so model tags stay literal.
+      card.querySelector('.activity__title span').textContent = item.title;
+      card.querySelector('.activity__detail').textContent = item.detail || '';
+      dock.appendChild(card);
+    });
+  }
+
+  function setActivity(key, item, hideAfter) {
+    const timer = activityTimers.get(key);
+    if (timer) { clearTimeout(timer); activityTimers.delete(key); }
+
+    activityItems.set(key, item);
+    renderActivity();
+
+    if (hideAfter) {
+      const removeTimer = setTimeout(() => {
+        activityItems.delete(key);
+        activityTimers.delete(key);
+        renderActivity();
+      }, hideAfter);
+      activityTimers.set(key, removeTimer);
+    }
+  }
+
+  function updateActivity(key, patch) {
+    const current = activityItems.get(key);
+    if (!current) return;
+    setActivity(key, Object.assign({}, current, patch));
+  }
+
+  function clearActivity(key) {
+    const timer = activityTimers.get(key);
+    if (timer) { clearTimeout(timer); activityTimers.delete(key); }
+    if (activityItems.delete(key)) renderActivity();
+  }
+
+  function completeActivity(key, item, hideAfter) {
+    setActivity(key, Object.assign({
+      tone: 'green', icon: 'check', progress: 100, spin: false, indeterminate: false, time: '',
+    }, item), hideAfter || 8000);
+  }
+
+  function failActivity(key, item, hideAfter) {
+    setActivity(key, Object.assign({
+      tone: 'red', icon: 'alert', progress: 0, spin: false, indeterminate: false, time: '',
+    }, item), hideAfter || 8000);
+  }
+
   // --------------------------------------------------------- logging
 
   function ts() {
@@ -620,6 +716,52 @@
     });
   }
 
+  function refreshDownloadActivity(cancelledTag) {
+    const active = state.downloads.filter(d => !d.done);
+    const done = state.downloads.filter(d => d.done);
+
+    if (active.length) {
+      const totalGb = active.reduce((sum, d) => sum + d.sizeGb, 0);
+      const progress = totalGb > 0
+        ? active.reduce((sum, d) => sum + d.progress * d.sizeGb, 0) / totalGb
+        : 0;
+      const doneMb = active.reduce((sum, d) => sum + (d.progress / 100) * d.sizeGb * 1024, 0);
+      const totalMb = active.reduce((sum, d) => sum + d.sizeGb * 1024, 0);
+
+      setActivity('download', {
+        title: active.length === 1 ? '下载模型' : '下载 ' + active.length + ' 个模型',
+        time: Math.round(progress) + '%',
+        detail: active[0].tag + (active.length > 1 ? ' 等' : '') +
+          ' · ' + Math.round(doneMb) + ' / ' + Math.round(totalMb) + ' MB',
+        tone: 'blue',
+        icon: 'download',
+        progress: progress,
+        goto: 'models',
+      });
+      return;
+    }
+
+    if (cancelledTag) {
+      failActivity('download', {
+        title: '下载已取消',
+        detail: cancelledTag,
+        goto: 'models',
+      }, 5000);
+      return;
+    }
+
+    if (done.length) {
+      completeActivity('download', {
+        title: '下载完成',
+        detail: done.map(d => d.tag).join('、'),
+        goto: 'models',
+      }, 6000);
+      return;
+    }
+
+    clearActivity('download');
+  }
+
   function startDownload(tag) {
     const m = modelByTag(tag);
     if (!m) return;
@@ -636,9 +778,8 @@
     };
     state.downloads.push(d);
     renderDownloads();
+    refreshDownloadActivity();
     if (state.view === 'models') renderModels();
-
-    toast('info', '开始下载 ' + tag, '调用 flm pull ' + tag);
     logLine('#serverLog', '<span class="g">[FLM]</span> pull <span class="mono">' + tag + '</span> <span class="dim">(' + fmtGb(m.sizeGb) + ')</span>');
 
     const timer = setInterval(() => {
@@ -665,7 +806,6 @@
         d.speed = 0;
         clearInterval(timer);
         m.installed = true;
-        toast('ok', tag + ' 下载完成', 'SHA-256 校验通过，已可加载');
         logLine('#serverLog', '<span class="g">[FLM]</span> Download completed: <span class="mono">' + m.name + '</span>');
         logLine('#serverLog', '<span class="g">[FLM]</span> Hash verified · <span class="mono">' + tag + '</span> ready');
         // hide finished row after a beat
@@ -678,6 +818,7 @@
       }
 
       renderDownloads();
+      refreshDownloadActivity();
       if (state.view === 'models') renderModels();
     }, 420);
   }
@@ -691,8 +832,8 @@
       const tag = cancel.dataset.cancel;
       state.downloads = state.downloads.filter(d => d.tag !== tag);
       renderDownloads();
+      refreshDownloadActivity(tag);
       if (state.view === 'models') renderModels();
-      toast('warn', '已取消下载 ' + tag, '.part 文件保留，可断点续传');
       return;
     }
 
@@ -984,10 +1125,20 @@
   ];
 
   let streamTimer = null;
+  let transcribeActivityTimer = null;
+
+  function stopTranscribeActivity() {
+    if (transcribeActivityTimer) {
+      clearInterval(transcribeActivityTimer);
+      transcribeActivityTimer = null;
+    }
+    clearActivity('transcribe');
+  }
 
   function stopStreaming() {
     if (streamTimer) { clearInterval(streamTimer); streamTimer = null; }
     state.streaming = false;
+    stopTranscribeActivity();
   }
 
   function runTranscription() {
@@ -996,7 +1147,11 @@
       return;
     }
     if (!state.serverRunning) {
-      toast('err', '服务未运行', '请先在「服务与 API」中启动服务模式');
+      failActivity('transcribe', {
+        title: '转写失败',
+        detail: '服务未运行',
+        goto: 'asr',
+      }, 6000);
       return;
     }
 
@@ -1005,6 +1160,24 @@
     const useStream = supportsStreaming() && $('#streamToggle').checked;
     const box = $('#transcriptBox');
     const btn = $('#transcribeBtn');
+    const activityModel = $('#asrModelSelect').value || 'whisper';
+    const activityStarted = performance.now();
+
+    setActivity('transcribe', {
+      title: '正在转写',
+      time: '0s',
+      detail: activityModel + (useStream ? ' · 流式' : ' · 整文件'),
+      tone: 'amber',
+      icon: 'spinner',
+      spin: true,
+      indeterminate: true,
+      goto: 'asr',
+    });
+
+    transcribeActivityTimer = setInterval(() => {
+      const secs = Math.floor((performance.now() - activityStarted) / 1000);
+      updateActivity('transcribe', { time: secs + 's' });
+    }, 1000);
 
     state.transcript = [];
     box.innerHTML = '';
@@ -1031,7 +1204,12 @@
           $('#asrPerf').textContent = '流式 · 13 段 · RTF 0.42 · 用时 ' + secs + 's';
           $('#transcriptMeta').textContent = '5:42 音频 · 中文 · 流式输出';
           $('#sendToChatBtn').disabled = false;
-          toast('ok', '转写完成', '共 13 段，未做任何回改');
+          completeActivity('transcribe', {
+            title: '转写完成',
+            time: secs + 's',
+            detail: DEMO_SEGMENTS.length + ' 段 · ' + DEMO_SEGMENTS.join('').length + ' 字符',
+            goto: 'asr',
+          });
           addHistory(useStream, secs);
           logLine('#serverLog', '<span class="dim">[LOG]</span> POST /v1/audio/transcriptions <span class="dim">→ 200 · stream</span>');
           return;
@@ -1047,6 +1225,9 @@
         box.scrollTop = box.scrollHeight;
 
         $('#asrStatus').textContent = '流式转写中… ' + i + '/' + DEMO_SEGMENTS.length;
+        updateActivity('transcribe', {
+          detail: activityModel + ' · ' + i + '/' + DEMO_SEGMENTS.length + ' 段',
+        });
       }, 520);
     } else {
       // whole-file: spinner then dump
@@ -1062,7 +1243,13 @@
         $('#asrPerf').textContent = '整文件 · 1 次请求 · 用时 ' + secs + 's';
         $('#transcriptMeta').textContent = '5:42 音频 · 中文 · 整文件';
         $('#sendToChatBtn').disabled = false;
-        toast('ok', '转写完成', 'Whisper 整文件模式');
+        stopTranscribeActivity();
+        completeActivity('transcribe', {
+          title: '转写完成',
+          time: secs + 's',
+          detail: '整文件 · ' + DEMO_SEGMENTS.join('').length + ' 字符',
+          goto: 'asr',
+        });
         addHistory(false, secs);
         logLine('#serverLog', '<span class="dim">[LOG]</span> POST /v1/audio/transcriptions <span class="dim">→ 200</span>');
       }, 2600);
@@ -1740,3 +1927,4 @@
     boot();
   }
 })();
+
