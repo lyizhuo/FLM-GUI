@@ -11,7 +11,7 @@
 - 上游：[ROCm/FastFlowLM](https://github.com/ROCm/FastFlowLM)
 - 本机已验证版本：**v1.0.14**
 - 平台：Windows 11（aie2p NPU）
-- 当前状态：**功能完成，已出 Release 包（0.1.5），尚未配置应用自更新源**
+- 当前状态：**功能完成，已出 Release 包（0.1.6），尚未配置应用自更新源**
 
 ---
 
@@ -121,6 +121,8 @@ FLM-GUI/
 
 ### 总览
 - **启动控制面板在首位**：按类型列槽位，选完一键启动（可操作性优先于展示）
+- 每个槽位都有显式「不加载」，默认就是它；至少选一个模型才能启动，
+  不要默认给每种已安装类型都选中
 - 监控卡：NPU/iGPU/内存三视图切换，带 sparkline
 - **v1.0.14 的现实**：没有利用率接口，NPU 卡显示「可用/占用 + 活动请求」，
   不要伪造 0%；GPU/内存系列在拿到真实读数前显示「设备读数不可用」
@@ -256,7 +258,7 @@ dotnet test tests/FlmConsole.UiTests
 - 真实 R2T2 流式转写 E2E（增量追加到最终文本）
 - 设备接口降级（`/api/npu/status`：可用状态 + 活动请求）
 - 设置项不再是假开关：主题、ModelScope、启动检查更新、更新前停服务
-- Release 自包含包 `artifacts/FLM-Console-0.1.5-win-x64.zip`（73.6 MB exe）
+- Release 自包含包 `artifacts/FLM-Console-0.1.6-win-x64.zip`（73.6 MB exe）
 - 113 个测试全绿（含真实对话/流式转写 E2E）
 - 默认窗口 1100×720 DIP，按工作区收缩并记住上次大小
 - 语音转写可设置输出目录：导出直接写盘、重名自动编号；路径持久化
@@ -264,6 +266,9 @@ dotnet test tests/FlmConsole.UiTests
 - 托盘右键菜单改为在任务栏上方右对齐，不再弹到屏幕右下角
 - 明暗两套文字调色重做（Magpie/WinUI 风格），所有可读文字 ≥ 4.5:1；
   主按钮/用户气泡的 on-accent 文字也按主题选黑或白；原型同步
+- 深色控件层重做：输入框/按钮/边框与卡片分离；开关关闭态有独立轨道和
+  浅色滑钮；托盘菜单、ToolTip、ProgressBar 使用主题色，不落回系统浅色
+- 首页启动槽位显式提供「不加载」选项，默认不预选；至少选一个模型才能启动
 
 ### 未完成
 1. **折叠侧栏的视觉未验收**（原因见 7.1 的警告；需要别的截图手段）
@@ -301,6 +306,7 @@ dotnet test tests/FlmConsole.UiTests
 | 切页视图缓存 | `App/Controls/PageHost.cs` |
 | 模型库分批加载 | `App/ViewModels/Pages/ModelsViewModel.cs` 的 `ApplyFiltersAsync` |
 | 托盘菜单位置 | `App/Controls/TrayMenuPositioner.cs` |
+| 首页槽位不加载 | `App/ViewModels/Pages/LaunchSlot.cs` 的 `LaunchSlotChoice` |
 | 窗口外观 | `App/Controls/ChromeHelper.cs` + `DwmCorners.cs` |
 | 默认窗口尺寸 | `App/Controls/WindowSizing.cs`（工作区收缩 + 记忆大小） |
 | 所有控件样式 | `App/Theme/Styles.xaml` |

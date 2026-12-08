@@ -97,13 +97,17 @@
                                     <TextBlock Text="{Binding Label}" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
                                     <ComboBox Style="{StaticResource SelectInput}"
                                               ItemContainerStyle="{StaticResource SelectItem}"
-                                              ItemsSource="{Binding Models}"
-                                              SelectedItem="{Binding SelectedModel}">
+                                              ItemsSource="{Binding Choices}"
+                                              SelectedItem="{Binding SelectedChoice}">
                                         <ComboBox.ItemTemplate>
                                             <DataTemplate>
                                                 <StackPanel Orientation="Horizontal">
                                                     <TextBlock Text="{Binding Tag}" FontFamily="{StaticResource MonoFont}" FontSize="11.5" />
-                                                    <TextBlock Text="{Binding Parameters}" Margin="6,0,0,0" FontSize="10.5" Foreground="{DynamicResource TextFaintBrush}" />
+                                                    <TextBlock Text="{Binding Parameters}"
+                                                               Margin="6,0,0,0"
+                                                               FontSize="10.5"
+                                                               Foreground="{DynamicResource TextFaintBrush}"
+                                                               Visibility="{Binding Model, Converter={StaticResource NullToVisibility}}" />
                                                 </StackPanel>
                                             </DataTemplate>
                                         </ComboBox.ItemTemplate>

@@ -229,6 +229,10 @@
         '<div class="launch__empty">没有已安装的模型。请先去 <b>模型库</b> 下载。</div>';
     }
 
+    container.querySelectorAll('select').forEach(select => {
+      select.addEventListener('change', () => renderLaunchState());
+    });
+
     renderLaunchState();
   }
 
@@ -265,6 +269,8 @@
       title.textContent = '服务未运行';
       sub.textContent = '选一个模型，直接在首页启动';
       startBtn.style.display = '';
+      // Every slot starts at "不加载"; require at least one real choice.
+      startBtn.disabled = selectedSlots().length === 0;
       stopBtn.style.display = 'none';
 
     }
@@ -285,7 +291,7 @@
   }
 
   function startLaunch() {
-    if (launchState !== 'stopped') return;
+    if (launchState !== 'stopped' || selectedSlots().length === 0) return;
     launchState = 'starting';
     renderLaunchState();
     logLine('#serverLog', '<span class="m">[GUI]</span> 启动：<span class="mono">' + buildLaunchCommand() + '</span>');

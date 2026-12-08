@@ -296,7 +296,7 @@ public sealed partial class OverviewViewModel(
     /// <summary>Rebuilds the slots from the shared catalogue.</summary>
     private void RebuildLaunchSlots()
     {
-        var previous = LaunchSlots.ToDictionary(s => s.Key, s => s.SelectedModel?.Tag);
+        var previous = LaunchSlots.ToDictionary(s => s.Key, s => s.SelectedChoice?.Model?.Tag);
         LaunchSlots.Clear();
 
         // Only types that have an installed model are worth a picker.
@@ -309,20 +309,24 @@ public sealed partial class OverviewViewModel(
             }
 
             var slot = new LaunchSlot(definition.Key, definition.Label, definition.Flag, definition.Hint);
-            slot.SetModels(models, preferFirst: true);
+            slot.SetModels(models);
             slot.PropertyChanged += (_, args) =>
             {
-                if (args.PropertyName == nameof(LaunchSlot.SelectedModel))
+                if (args.PropertyName == nameof(LaunchSlot.SelectedChoice))
                 {
                     UpdateCanStartService();
                 }
             };
 
-            // Keep the user's pick across a reactivation; fall back to the
-            // first installed model if that tag is gone.
+            // Keep the user's pick across a reactivation; fall back to
+            // "不加载" if that tag is gone.
             if (previous.TryGetValue(definition.Key, out var tag) && tag is { Length: > 0 })
             {
-                slot.SelectedModel = models.FirstOrDefault(m => m.Tag == tag) ?? slot.SelectedModel;
+                var choice = slot.Choices.FirstOrDefault(c => c.Model?.Tag == tag);
+                if (choice is not null)
+                {
+                    slot.SelectedChoice = choice;
+                }
             }
 
             LaunchSlots.Add(slot);
@@ -354,7 +358,7 @@ public sealed partial class OverviewViewModel(
 
     private void UpdateCanStartService()
     {
-        CanStartService = LaunchSlots.Any(s => s.SelectedModel is not null);
+        CanStartService = LaunchSlots.Any(s => s.SelectedChoice is { IsNone: false });
         StartServiceCommand.NotifyCanExecuteChanged();
     }
 

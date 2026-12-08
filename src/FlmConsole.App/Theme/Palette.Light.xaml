@@ -13,6 +13,11 @@
     <Color x:Key="BorderStrongColor">#C9D0DA</Color>
     <Color x:Key="BorderSoftColor">#EDF0F4</Color>
 
+    <!-- Off-state switches: a white thumb on the old near-white track was
+         almost invisible. -->
+    <Color x:Key="SwitchTrackOffColor">#D5DAE2</Color>
+    <Color x:Key="SwitchThumbOffColor">#FFFFFF</Color>
+
     <!-- Text: follows the Magpie/WinUI text-fill hierarchy. Secondary tones
          are kept above 4.5:1 on every light surface so 10-11px hints stay
          readable; the old #989590/#B3B0A8 pair was 2.8/2.1:1. -->
@@ -61,6 +66,8 @@
     <SolidColorBrush x:Key="BorderBrush" Color="{StaticResource BorderColor}" />
     <SolidColorBrush x:Key="BorderStrongBrush" Color="{StaticResource BorderStrongColor}" />
     <SolidColorBrush x:Key="BorderSoftBrush" Color="{StaticResource BorderSoftColor}" />
+    <SolidColorBrush x:Key="SwitchTrackOffBrush" Color="{StaticResource SwitchTrackOffColor}" />
+    <SolidColorBrush x:Key="SwitchThumbOffBrush" Color="{StaticResource SwitchThumbOffColor}" />
 
     <SolidColorBrush x:Key="TextBrush" Color="{StaticResource TextColor}" />
     <SolidColorBrush x:Key="TextStrongBrush" Color="{StaticResource TextStrongColor}" />

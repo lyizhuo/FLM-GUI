@@ -141,16 +141,34 @@ public class ShellViewModelTests
 
 
     [Fact]
-    public async Task Launcher_EnablesStartWhenSlotsHaveModels()
+    public async Task Launcher_AllowsLeavingTypesUnloaded()
     {
         var shell = CreateShell();
         await shell.InitializeAsync();
 
         Assert.True(shell.Overview.LaunchSlots.Count > 0);
-        Assert.All(shell.Overview.LaunchSlots, slot => Assert.NotNull(slot.SelectedModel));
+        Assert.All(shell.Overview.LaunchSlots,
+            slot => Assert.Contains(slot.Choices, choice => choice.IsNone));
+        Assert.All(shell.Overview.LaunchSlots,
+            slot => Assert.True(slot.SelectedChoice?.IsNone));
+
+        // Every type starts at "不加载"; the user must opt into at least one.
+        Assert.False(shell.Overview.CanStartService);
+        Assert.False(shell.Overview.StartServiceCommand.CanExecute(null));
+
+        var slotToLoad = shell.Overview.LaunchSlots[0];
+        slotToLoad.SelectedChoice = slotToLoad.Choices.First(choice => !choice.IsNone);
+
         Assert.True(shell.Overview.CanStartService);
-        Assert.True(shell.Overview.StartServiceCommand.CanExecute(null),
-            "启动按钮应随槽位预选自动启用，而不是要求用户再点一次下拉框。");
+        Assert.True(shell.Overview.StartServiceCommand.CanExecute(null));
+
+        foreach (var slot in shell.Overview.LaunchSlots)
+        {
+            slot.SelectedChoice = LaunchSlotChoice.None;
+        }
+
+        Assert.False(shell.Overview.CanStartService);
+        Assert.False(shell.Overview.StartServiceCommand.CanExecute(null));
     }
 
     [Fact]

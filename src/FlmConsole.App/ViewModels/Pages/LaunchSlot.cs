@@ -29,6 +29,20 @@ public sealed record LaunchSlotDefinition(
 }
 
 /// <summary>
+/// One picker entry: a model, or the explicit "do not load this type" choice.
+/// </summary>
+public sealed record LaunchSlotChoice(FlmModel? Model)
+{
+    public static LaunchSlotChoice None { get; } = new((FlmModel?)null);
+
+    public bool IsNone => Model is null;
+
+    public string Tag => Model?.Tag ?? "不加载";
+
+    public string Parameters => Model?.Parameters ?? string.Empty;
+}
+
+/// <summary>
 /// One launcher picker: the models of a single type plus the current choice.
 /// </summary>
 public sealed partial class LaunchSlot : ObservableObject
@@ -50,29 +64,34 @@ public sealed partial class LaunchSlot : ObservableObject
 
     public string Hint { get; }
 
-    public ObservableCollection<FlmModel> Models { get; } = [];
+    /// <summary>One entry per installed model, plus the "不加载" choice.</summary>
+    public ObservableCollection<LaunchSlotChoice> Choices { get; } = [];
 
     [ObservableProperty]
-    private FlmModel? _selectedModel;
+    private LaunchSlotChoice? _selectedChoice;
+
+    /// <summary>The selected model, or null when this type should not load.</summary>
+    public FlmModel? SelectedModel => SelectedChoice?.Model;
 
     /// <summary>
-    /// Fills the picker. A slot only exists when its type has an installed
-    /// model, so the first one is preselected; an empty picker would make the
-    /// start button look broken and force a pointless extra click.
+    /// Fills the picker with an explicit "不加载" first entry. The prototype
+    /// starts every slot on that choice; a type appearing in the launcher does
+    /// not mean the user must load it.
     /// </summary>
-    public void SetModels(IReadOnlyList<FlmModel> models, bool preferFirst)
+    public void SetModels(IReadOnlyList<FlmModel> models)
     {
-        Models.Clear();
+        Choices.Clear();
+        Choices.Add(LaunchSlotChoice.None);
         foreach (var model in models)
         {
-            Models.Add(model);
+            Choices.Add(new LaunchSlotChoice(model));
         }
 
-        if (preferFirst && models.Count > 0)
-        {
-            SelectedModel = models[0];
-        }
+        SelectedChoice = LaunchSlotChoice.None;
     }
+
+    partial void OnSelectedChoiceChanged(LaunchSlotChoice? value) =>
+        OnPropertyChanged(nameof(SelectedModel));
 
     /// <summary>Label for a model in this picker.</summary>
     public static string DescribeModel(FlmModel model) =>
