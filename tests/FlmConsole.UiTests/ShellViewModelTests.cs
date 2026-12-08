@@ -44,12 +44,14 @@ public class ShellViewModelTests
             new ModelsViewModel(catalog, new NoDownloads(), client, new NoServerHost(), notifications, new TempPath(),
                 new MemorySettings(), NullLogger<ModelsViewModel>.Instance),
             new TranscriptionViewModel(client, catalog, notifications, new MemorySettings(),
-                new AudioPreprocessor(), NullLogger<TranscriptionViewModel>.Instance),
+                new AudioPreprocessor(), new StubServerHost(), NullLogger<TranscriptionViewModel>.Instance),
             new ChatViewModel(client, catalog, notifications, NullLogger<ChatViewModel>.Instance),
             new ServerViewModel(new NoServerHost(), client, catalog, notifications, NullLogger<ServerViewModel>.Instance),
-            new StorageViewModel(new TempPath(), cli, catalog, validation, notifications, NullLogger<StorageViewModel>.Instance),
+            new StorageViewModel(new TempPath(), cli, catalog, validation, notifications,
+                new MemorySettings(), NullLogger<StorageViewModel>.Instance),
             new SettingsViewModel(new NoUpdates(), new FixedTheme(), notifications, cli,
                 new NoServerHost(), new MemorySettings(), validation, NullLogger<SettingsViewModel>.Instance),
+            new StubSystemMetricsSampler(),
             NullLogger<MainViewModel>.Instance);
     }
 
@@ -172,6 +174,46 @@ public class ShellViewModelTests
     }
 
     [Fact]
+    public void SystemMetrics_FillEveryLoadCard()
+    {
+        var shell = CreateShell();
+
+        shell.Overview.ApplySystemMetrics(new SystemMetrics(
+            CpuPercent: 12,
+            MemoryUsedPercent: 60,
+            MemoryAvailableBytes: 6_000_000_000,
+            MemoryTotalBytes: 16_000_000_000,
+            GpuName: "test gpu",
+            GpuPercent: 8,
+            NpuName: "test npu",
+            NpuPercent: 44));
+
+        Assert.Equal("44%", shell.Overview.NpuPercentText);
+        Assert.True(shell.Overview.HasNpuUtilization);
+        Assert.Equal("12%", shell.Overview.CpuPercentText);
+        Assert.Equal("8%", shell.Overview.GpuPercentText);
+        Assert.Equal("60%", shell.Overview.MemoryPercentText);
+        Assert.Contains("test npu", shell.Overview.NpuFootprint);
+    }
+
+    [Fact]
+    public void DeviceSnapshot_KeepsWindowUtilizationAndAddsRequestCount()
+    {
+        var shell = CreateShell();
+
+        shell.Overview.ApplySystemMetrics(new SystemMetrics(
+            CpuPercent: 12, MemoryUsedPercent: 60, MemoryAvailableBytes: 0, MemoryTotalBytes: 16_000_000_000,
+            GpuName: "test gpu", GpuPercent: 8, NpuName: "test npu", NpuPercent: 44));
+
+        shell.Overview.ApplyDeviceSnapshot(new DeviceSnapshot(
+            [], null, AcceleratorBusy: false, QueuedRequests: 0,
+            NpuAvailable: true, ActiveRequests: 2));
+
+        Assert.Equal("44%", shell.Overview.NpuPercentText);
+        Assert.Equal("test npu · 活动请求 2", shell.Overview.NpuFootprint);
+    }
+
+    [Fact]
     public void DeviceFallback_ShowsNpuStatusInsteadOfAFakeZero()
     {
         var shell = CreateShell();
@@ -184,7 +226,7 @@ public class ShellViewModelTests
 
         Assert.Equal("NPU 状态", shell.Overview.NpuLabel);
         Assert.Equal("占用", shell.Overview.NpuPercentText);
-        Assert.Equal("FLM 活动请求 2", shell.Overview.NpuFootprint);
+        Assert.Equal("活动请求 2", shell.Overview.NpuFootprint);
         Assert.False(shell.Overview.HasNpuUtilization);
     }
 
@@ -209,12 +251,16 @@ public class ShellViewModelTests
         Assert.Equal("iGPU 负载", shell.PerfLabel);
 
         shell.CyclePerfMetricCommand.Execute(null);
+        Assert.Equal(PerfMetric.Cpu, shell.PerfMetric);
+        Assert.Equal("CPU 负载", shell.PerfLabel);
+
+        shell.CyclePerfMetricCommand.Execute(null);
         Assert.Equal(PerfMetric.Memory, shell.PerfMetric);
         Assert.Equal("内存占用", shell.PerfLabel);
 
         shell.CyclePerfMetricCommand.Execute(null);
         Assert.Equal(PerfMetric.Npu, shell.PerfMetric);
-        Assert.Equal("NPU 负载", shell.PerfLabel);
+        Assert.Equal("NPU 状态", shell.PerfLabel);
     }
 
     [Fact]
@@ -370,3 +416,8 @@ public class ShellViewModelTests
         }
     }
 }
+
+
+
+
+

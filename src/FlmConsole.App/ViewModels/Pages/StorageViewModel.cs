@@ -31,6 +31,7 @@ public sealed partial class StorageViewModel : PageViewModel
     private readonly IModelCatalog _catalog;
     private readonly INpuValidationCache _validation;
     private readonly INotificationService _notifications;
+    private readonly IAppSettingsStore _settings;
     private readonly ILogger<StorageViewModel> _logger;
 
     public StorageViewModel(
@@ -39,6 +40,7 @@ public sealed partial class StorageViewModel : PageViewModel
         IModelCatalog catalog,
         INpuValidationCache validation,
         INotificationService notifications,
+        IAppSettingsStore settings,
         ILogger<StorageViewModel> logger)
     {
         _modelPath = modelPath;
@@ -46,8 +48,15 @@ public sealed partial class StorageViewModel : PageViewModel
         _catalog = catalog;
         _validation = validation;
         _notifications = notifications;
-        _notifications = notifications;
+        _settings = settings;
         _logger = logger;
+
+        // Backing fields: there is no UI bound yet, and this must not write
+        // the settings file back at construction time.
+        var current = settings.Load();
+        _conversionDirectory = AudioConversionFiles.Resolve(current.AudioConversionDirectory);
+        _conversionPathSource = DescribeConversionSource(current.AudioConversionDirectory);
+        _keepConvertedAudio = current.KeepConvertedAudio;
     }
 
     public ObservableCollection<DiskUsageRow> DiskUsage { get; } = [];
@@ -86,6 +95,39 @@ public sealed partial class StorageViewModel : PageViewModel
     /// <summary>The folder FLM reads packages from, one level below the base.</summary>
     [ObservableProperty]
     private string _packagesPath = string.Empty;
+
+    // ---------------------------------------------------- audio conversion files
+
+    /// <summary>Effective directory: the configured one or the %TEMP% default.</summary>
+    [ObservableProperty]
+    private string _conversionDirectory = string.Empty;
+
+    /// <summary>"默认位置（%TEMP%）" or "自定义目录".</summary>
+    [ObservableProperty]
+    private string _conversionPathSource = string.Empty;
+
+    [ObservableProperty]
+    private string _conversionUsageText = "—";
+
+    /// <summary>True when at least one converted file is waiting for cleanup.</summary>
+    [ObservableProperty]
+    private bool _canClearConversions;
+
+    /// <summary>Keep the WAV after the request instead of deleting it.</summary>
+    [ObservableProperty]
+    private bool _keepConvertedAudio;
+
+    partial void OnKeepConvertedAudioChanged(bool value)
+    {
+        var settings = _settings.Load();
+        settings.KeepConvertedAudio = value;
+        _settings.Save(settings);
+    }
+
+    private static string DescribeConversionSource(string configured) =>
+        string.IsNullOrWhiteSpace(configured)
+            ? "来源：默认位置（%TEMP%）"
+            : "来源：自定义目录";
 
     /// <summary>
     /// Describes the configured directory in FLM's own terms.
@@ -147,8 +189,33 @@ public sealed partial class StorageViewModel : PageViewModel
         var locator = new FlmLocator(Microsoft.Extensions.Logging.Abstractions.NullLogger<FlmLocator>.Instance);
         ExecutablePath = locator.ExecutablePath ?? "未找到 flm.exe";
 
+        RefreshConversionStats();
         await LoadVersionAndModelsAsync(cancellationToken).ConfigureAwait(true);
     }
+
+    /// <summary>
+    /// Mirrors what the converter will use. The settings file is the source of
+    /// truth so a change here applies to the next transcription without a restart.
+    /// </summary>
+    private void RefreshConversionStats()
+    {
+        var settings = _settings.Load();
+        ConversionDirectory = AudioConversionFiles.Resolve(settings.AudioConversionDirectory);
+        ConversionPathSource = DescribeConversionSource(settings.AudioConversionDirectory);
+
+        var (count, bytes) = AudioConversionFiles.Measure(settings.AudioConversionDirectory);
+        ConversionUsageText = count == 0
+            ? (Directory.Exists(ConversionDirectory) ? "暂无转换文件" : "目录尚未创建")
+            : $"{count} 个文件 · {FormatBytes(bytes)}";
+        CanClearConversions = count > 0;
+    }
+
+    private static string FormatBytes(long bytes) => bytes switch
+    {
+        <= 0 => "0 MB",
+        < 1_000_000_000 => $"{bytes / 1_000_000d:0.0} MB",
+        _ => $"{bytes / 1_000_000_000d:0.00} GB",
+    };
 
     private async Task LoadVersionAndModelsAsync(CancellationToken cancellationToken)
     {
@@ -203,6 +270,72 @@ public sealed partial class StorageViewModel : PageViewModel
     }
 
     // ---------------------------------------------------------------- commands
+
+    [RelayCommand]
+    private void BrowseConversionDirectory()
+    {
+        var dialog = new Microsoft.Win32.OpenFolderDialog
+        {
+            Title = "选择音频转换目录",
+            InitialDirectory = Directory.Exists(ConversionDirectory) ? ConversionDirectory : null,
+        };
+
+        if (dialog.ShowDialog() != true)
+        {
+            return;
+        }
+
+        var settings = _settings.Load();
+        settings.AudioConversionDirectory = dialog.FolderName;
+        _settings.Save(settings);
+        RefreshConversionStats();
+        _notifications.Success("音频转换目录已更新", ConversionDirectory);
+    }
+
+    [RelayCommand]
+    private void ResetConversionDirectory()
+    {
+        var settings = _settings.Load();
+        settings.AudioConversionDirectory = string.Empty;
+        _settings.Save(settings);
+        RefreshConversionStats();
+        _notifications.Success("已恢复默认转换目录", ConversionDirectory);
+    }
+
+    [RelayCommand]
+    private void ClearConversions()
+    {
+        var settings = _settings.Load();
+        var removed = AudioConversionFiles.Clear(settings.AudioConversionDirectory);
+        RefreshConversionStats();
+
+        if (removed > 0)
+        {
+            _notifications.Success($"已清理 {removed} 个转换文件");
+        }
+        else
+        {
+            _notifications.Info("没有需要清理的转换文件");
+        }
+    }
+
+    [RelayCommand]
+    private void OpenConversionFolder()
+    {
+        try
+        {
+            Directory.CreateDirectory(ConversionDirectory);
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = ConversionDirectory,
+                UseShellExecute = true,
+            });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        {
+            _notifications.Error("无法打开目录", ex.Message);
+        }
+    }
 
     [RelayCommand]
     private async Task BrowseAsync()

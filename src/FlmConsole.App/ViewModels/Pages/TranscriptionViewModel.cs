@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
+using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using FlmConsole.App.Services;
@@ -48,8 +49,12 @@ public sealed partial class TranscriptionViewModel : PageViewModel
     private readonly INotificationService _notifications;
     private readonly IAppSettingsStore _settingsStore;
     private readonly IAudioPreprocessor _audioPreprocessor;
+    private readonly IFlmServerHost _serverHost;
     private readonly ILogger<TranscriptionViewModel> _logger;
     private CancellationTokenSource? _transcriptionCts;
+    private Stopwatch? _transcriptionStopwatch;
+    private DispatcherTimer? _elapsedTimer;
+    private int _receivedSegments;
 
     public TranscriptionViewModel(
         IFlmServerClient client,
@@ -57,6 +62,7 @@ public sealed partial class TranscriptionViewModel : PageViewModel
         INotificationService notifications,
         IAppSettingsStore settingsStore,
         IAudioPreprocessor audioPreprocessor,
+        IFlmServerHost serverHost,
         ILogger<TranscriptionViewModel> logger)
     {
         _client = client;
@@ -64,6 +70,7 @@ public sealed partial class TranscriptionViewModel : PageViewModel
         _notifications = notifications;
         _settingsStore = settingsStore;
         _audioPreprocessor = audioPreprocessor;
+        _serverHost = serverHost;
         _logger = logger;
 
         // Assign the backing field: there is no UI bound yet, and saving the
@@ -154,7 +161,7 @@ public sealed partial class TranscriptionViewModel : PageViewModel
 
     public IReadOnlyList<string> FormatOptions { get; } = ["json", "text", "verbose_json", "srt", "vtt"];
 
-    public bool CanTranscribe => ServerReady && HasAudioFile && SelectedModel is not null && !IsTranscribing;
+    public bool CanTranscribe => HasAudioFile && SelectedModel is not null && !IsTranscribing;
 
     // ---------------------------------------------------------------- lifecycle
 
@@ -344,19 +351,27 @@ public sealed partial class TranscriptionViewModel : PageViewModel
         IsTranscribing = true;
         HasResult = false;
         Transcript = string.Empty;
-        StatusText = "转写中…";
+        StatusText = "准备中…";
         PerformanceText = "—";
 
         var useStream = StreamEnabled && CanStream;
-        ResultMeta = useStream ? "流式输出中" : "整文件转写中";
+        ResultMeta = "准备中";
 
         _transcriptionCts = new CancellationTokenSource();
-        var stopwatch = Stopwatch.StartNew();
+        _transcriptionStopwatch = Stopwatch.StartNew();
         var buffer = new System.Text.StringBuilder();
-        var segmentCount = 0;
+        _receivedSegments = 0;
 
         try
         {
+            // The page works from a stopped server: load the selected speech
+            // model itself instead of making the user start it on the overview.
+            if (!await EnsureServerAsync(_transcriptionCts.Token).ConfigureAwait(true))
+            {
+                StatusText = "启动失败";
+                return;
+            }
+
             // FLM decodes wav/flac/mp3/ogg itself; anything else (m4a, aac,
             // wma, mp4...) is converted to 16 kHz mono WAV first, locally.
             if (_audioPreprocessor.NeedsConversion(AudioFilePath))
@@ -381,6 +396,7 @@ public sealed partial class TranscriptionViewModel : PageViewModel
             Volatile.Write(ref converting, 0);
             StatusText = "转写中…";
             ResultMeta = useStream ? "流式输出中" : "整文件转写中";
+            StartElapsedTimer(useStream);
 
             var request = new TranscriptionRequest
             {
@@ -400,8 +416,8 @@ public sealed partial class TranscriptionViewModel : PageViewModel
                     case TranscriptionChunkKind.Delta:
                         buffer.Append(chunk.Text);
                         Transcript = buffer.ToString();
-                        segmentCount++;
-                        StatusText = $"流式转写中… {segmentCount} 段";
+                        _receivedSegments++;
+                        UpdateElapsedStatus(streaming: true);
                         break;
 
                     case TranscriptionChunkKind.Final:
@@ -415,25 +431,32 @@ public sealed partial class TranscriptionViewModel : PageViewModel
                 }
             }
 
-            stopwatch.Stop();
+            _transcriptionStopwatch.Stop();
             HasResult = !string.IsNullOrWhiteSpace(Transcript);
             StatusText = "完成";
             ResultMeta = $"{SelectedModel.Tag} · {(Language == "自动检测" ? "自动检测" : Language)} · " +
                          (useStream ? "流式输出" : "整文件");
             PerformanceText = useStream
-                ? $"流式 · {segmentCount} 段 · 用时 {stopwatch.Elapsed.TotalSeconds:0.0}s"
-                : $"整文件 · 用时 {stopwatch.Elapsed.TotalSeconds:0.0}s";
+                ? $"流式 · {_receivedSegments} 段 · 用时 {_transcriptionStopwatch.Elapsed.TotalSeconds:0.0}s"
+                : $"整文件 · 用时 {_transcriptionStopwatch.Elapsed.TotalSeconds:0.0}s";
 
             History.Insert(0, new TranscriptionHistoryRow(
                 AudioFileName,
                 SelectedModel.Tag,
                 Language == "自动检测" ? "自动" : Language,
                 "—",
-                $"{stopwatch.Elapsed.TotalSeconds:0.0}s",
+                $"{_transcriptionStopwatch.Elapsed.TotalSeconds:0.0}s",
                 DateTime.Now.ToString("HH:mm") + (useStream ? " · 流式" : string.Empty),
                 useStream));
 
-            _notifications.Success("转写完成", $"共 {Transcript.Length} 字符");
+            // A configured output directory means "save this for me"; an empty
+            // one keeps the manual export behaviour.
+            var savedPath = TryAutoSaveTranscript();
+            _notifications.Success(
+                "转写完成",
+                savedPath is null
+                    ? $"共 {Transcript.Length} 字符"
+                    : $"共 {Transcript.Length} 字符 · 已保存 {Path.GetFileName(savedPath)}");
         }
         catch (OperationCanceledException)
         {
@@ -459,9 +482,166 @@ public sealed partial class TranscriptionViewModel : PageViewModel
         }
         finally
         {
+            StopElapsedTimer();
             IsTranscribing = false;
             _transcriptionCts?.Dispose();
             _transcriptionCts = null;
+            _transcriptionStopwatch = null;
+        }
+    }
+
+    /// <summary>
+    /// Starts <c>flm serve</c> with the selected speech model when nothing is
+    /// running, and waits when another start is already in flight. Never
+    /// restarts a healthy server just to match the picker.
+    /// </summary>
+    private async Task<bool> EnsureServerAsync(CancellationToken cancellationToken)
+    {
+        if (_serverHost.State == ServerState.Running)
+        {
+            ServerReady = true;
+            return true;
+        }
+
+        if (_serverHost.State == ServerState.Starting)
+        {
+            StatusText = "等待服务启动…";
+            return await WaitForServerAsync(cancellationToken).ConfigureAwait(true);
+        }
+
+        StatusText = "正在启动服务…";
+        ResultMeta = "启动服务中";
+
+        var settings = new ServeSettings
+        {
+            AsrModel = SelectedModel?.Tag,
+            Port = _client.Options.Port,
+            Host = _client.Options.Host,
+        };
+
+        var started = await _serverHost.StartAsync(settings, cancellationToken).ConfigureAwait(true);
+        if (!started)
+        {
+            _notifications.Error("服务启动失败", "详情见「服务与 API」的日志");
+            return false;
+        }
+
+        ServerReady = true;
+        return true;
+    }
+
+    private async Task<bool> WaitForServerAsync(CancellationToken cancellationToken)
+    {
+        if (_serverHost.State == ServerState.Running)
+        {
+            ServerReady = true;
+            return true;
+        }
+
+        var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        void OnStateChanged(object? sender, ServerState state)
+        {
+            if (state == ServerState.Running)
+            {
+                completion.TrySetResult(true);
+            }
+            else if (state is ServerState.Stopped or ServerState.Failed)
+            {
+                completion.TrySetResult(false);
+            }
+        }
+
+        _serverHost.StateChanged += OnStateChanged;
+        try
+        {
+            var completed = await completion.Task
+                .WaitAsync(TimeSpan.FromSeconds(120), cancellationToken).ConfigureAwait(true);
+
+            ServerReady = completed;
+            if (!completed)
+            {
+                _notifications.Error("服务启动失败", "详情见「服务与 API」的日志");
+            }
+
+            return completed;
+        }
+        catch (TimeoutException)
+        {
+            _notifications.Error("服务启动超时", "详情见「服务与 API」的日志");
+            return false;
+        }
+        finally
+        {
+            _serverHost.StateChanged -= OnStateChanged;
+        }
+    }
+
+    private void StartElapsedTimer(bool streaming)
+    {
+        StopElapsedTimer();
+        if (System.Windows.Application.Current?.Dispatcher is not { } dispatcher)
+        {
+            return;
+        }
+
+        // Second-by-second elapsed time is real data; FLM exposes no progress
+        // for a whole-file request, so this is the only honest liveness signal.
+        _elapsedTimer = new DispatcherTimer(
+            TimeSpan.FromSeconds(1),
+            DispatcherPriority.Background,
+            (_, _) => UpdateElapsedStatus(streaming),
+            dispatcher);
+        _elapsedTimer.Start();
+    }
+
+    private void StopElapsedTimer()
+    {
+        _elapsedTimer?.Stop();
+        _elapsedTimer = null;
+    }
+
+    private void UpdateElapsedStatus(bool streaming)
+    {
+        if (!IsTranscribing || _transcriptionStopwatch is null)
+        {
+            return;
+        }
+
+        var seconds = _transcriptionStopwatch.Elapsed.TotalSeconds;
+        StatusText = streaming
+            ? $"流式转写中… {_receivedSegments} 段 · {seconds:0}s"
+            : $"转写中… {seconds:0}s";
+    }
+
+    /// <summary>Writes the finished transcript to the configured directory.</summary>
+    private string? TryAutoSaveTranscript()
+    {
+        var directory = OutputDirectory.Trim();
+        if (directory.Length == 0 || string.IsNullOrWhiteSpace(Transcript))
+        {
+            return null;
+        }
+
+        return WriteTranscriptTo(directory);
+    }
+
+    private string? WriteTranscriptTo(string directory)
+    {
+        try
+        {
+            Directory.CreateDirectory(directory);
+            var targetPath = NextAvailablePath(Path.Combine(
+                directory,
+                BuildExportFileName(AudioFileName, ExtensionFor(ResponseFormat))));
+            File.WriteAllText(targetPath, Transcript);
+            return targetPath;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(ex, "Could not write transcript to {Directory}", directory);
+            _notifications.Error("保存转写结果失败", ex.Message);
+            return null;
         }
     }
 
@@ -506,54 +686,55 @@ public sealed partial class TranscriptionViewModel : PageViewModel
             return;
         }
 
-        var extension = ExtensionFor(ResponseFormat);
-        var fileName = BuildExportFileName(AudioFileName, extension);
         var directory = OutputDirectory.Trim();
-
-        string targetPath;
         if (directory.Length > 0)
         {
-            // A configured folder exports without a dialog; an invalid one is
-            // reported here rather than silently falling back to a prompt.
-            if (!Directory.Exists(directory))
+            // A configured folder exports without a dialog.
+            var saved = WriteTranscriptTo(directory);
+            if (saved is not null)
             {
-                _notifications.Error("输出目录不存在", directory);
-                return;
+                _notifications.Success("已导出", saved);
             }
 
-            targetPath = NextAvailablePath(Path.Combine(directory, fileName));
+            return;
         }
-        else
+
+        var dialog = new Microsoft.Win32.SaveFileDialog
         {
-            var dialog = new Microsoft.Win32.SaveFileDialog
+            Title = "导出转写结果",
+            FileName = BuildExportFileName(AudioFileName, ExtensionFor(ResponseFormat)),
+            Filter = ResponseFormat switch
             {
-                Title = "导出转写结果",
-                FileName = fileName,
-                Filter = ResponseFormat switch
-                {
-                    "srt" => "SRT 字幕|*.srt",
-                    "vtt" => "VTT 字幕|*.vtt",
-                    "text" => "文本文件|*.txt",
-                    _ => "JSON|*.json|文本文件|*.txt",
-                },
-            };
+                "srt" => "SRT 字幕|*.srt",
+                "vtt" => "VTT 字幕|*.vtt",
+                "text" => "文本文件|*.txt",
+                _ => "JSON|*.json|文本文件|*.txt",
+            },
+        };
 
-            if (dialog.ShowDialog() != true)
-            {
-                return;
-            }
-
-            targetPath = dialog.FileName;
+        if (dialog.ShowDialog() != true)
+        {
+            return;
         }
 
+        if (WriteTranscriptFile(dialog.FileName))
+        {
+            _notifications.Success("已导出", dialog.FileName);
+        }
+    }
+
+    private bool WriteTranscriptFile(string path)
+    {
         try
         {
-            File.WriteAllText(targetPath, Transcript);
-            _notifications.Success("已导出", targetPath);
+            File.WriteAllText(path, Transcript);
+            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            _notifications.Error("导出失败", ex.Message);
+            _logger.LogWarning(ex, "Could not write transcript to {Path}", path);
+            _notifications.Error("保存转写结果失败", ex.Message);
+            return false;
         }
     }
 

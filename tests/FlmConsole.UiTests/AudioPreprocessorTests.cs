@@ -127,6 +127,101 @@ public class AudioPreprocessorTests
         }
     }
 
+    [Fact]
+    public async Task PrepareAsync_UsesConfiguredDirectory()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"flm-conv-{Guid.NewGuid():N}");
+        var settings = new MemorySettings();
+        var current = settings.Load();
+        current.AudioConversionDirectory = directory;
+        settings.Save(current);
+
+        try
+        {
+            using var prepared = await new AudioPreprocessor(settings).PrepareAsync(
+                AacFixture, progress: null, CancellationToken.None);
+
+            Assert.True(prepared.Converted);
+            Assert.StartsWith(directory, prepared.Path, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            AudioConversionFiles.Clear(directory);
+            if (Directory.Exists(directory))
+            {
+                Directory.Delete(directory);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task PrepareAsync_KeepsTheFileWhenTheSettingAsksForIt()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"flm-conv-{Guid.NewGuid():N}");
+        var settings = new MemorySettings();
+        var current = settings.Load();
+        current.AudioConversionDirectory = directory;
+        current.KeepConvertedAudio = true;
+        settings.Save(current);
+
+        try
+        {
+            var prepared = await new AudioPreprocessor(settings).PrepareAsync(
+                AacFixture, progress: null, CancellationToken.None);
+            var path = prepared.Path;
+
+            prepared.Dispose();
+            Assert.True(File.Exists(path), "开启保留后不应删除转换文件");
+        }
+        finally
+        {
+            AudioConversionFiles.Clear(directory);
+            if (Directory.Exists(directory))
+            {
+                Directory.Delete(directory);
+            }
+        }
+    }
+
+    [Fact]
+    public void ConversionFiles_AreMeasuredAndCleared()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"flm-files-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+
+        try
+        {
+            File.WriteAllBytes(Path.Combine(directory, "a.wav"), new byte[100]);
+            File.WriteAllBytes(Path.Combine(directory, "b.part"), new byte[50]);
+
+            var (count, bytes) = AudioConversionFiles.Measure(directory);
+            Assert.Equal(2, count);
+            Assert.Equal(150, bytes);
+
+            Assert.Equal(2, AudioConversionFiles.Clear(directory));
+            Assert.False(CanClear(directory));
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+        }
+
+        static bool CanClear(string path) =>
+            AudioConversionFiles.Measure(path).Count > 0;
+    }
+
+    private sealed class MemorySettings : IAppSettingsStore
+    {
+        private AppSettings _current = new();
+
+        public AppSettings Load() => _current;
+
+        public void Save(AppSettings settings) => _current = settings;
+    }
+
     private static string CreateWaveFile()
     {
         var path = Path.Combine(Path.GetTempPath(), $"flm-wave-{Guid.NewGuid():N}.wav");

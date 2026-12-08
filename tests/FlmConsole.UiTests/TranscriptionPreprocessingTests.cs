@@ -132,15 +132,65 @@ public class TranscriptionPreprocessingTests
         }
     }
 
+    [Fact]
+    public async Task Transcribe_StartsTheServerWhenItIsStopped()
+    {
+        var host = new StubServerHost();
+        var client = new RecordingClient();
+        var vm = CreateViewModel(client, new SilentNotifications(), host);
+
+        vm.SelectedModel = new FlmModel { Tag = "r2t2:1.7b", IsInstalled = true, IsSpeechRecognition = true };
+        vm.SetAudioFile(AacFixture);
+
+        Assert.True(vm.CanTranscribe, "服务未运行时也应能开始转写");
+
+        await vm.TranscribeCommand.ExecuteAsync(null);
+
+        Assert.Equal(ServerState.Running, host.State);
+        Assert.Equal("r2t2:1.7b", host.CurrentSettings?.AsrModel);
+        Assert.Single(client.Requests);
+        Assert.Equal("完成", vm.StatusText);
+    }
+
+    [Fact]
+    public async Task Transcribe_AutoSavesWhenOutputDirectoryIsSet()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"flm-autosave-{Guid.NewGuid():N}");
+        try
+        {
+            var client = new RecordingClient();
+            var vm = CreateViewModel(client, new SilentNotifications());
+            vm.SelectedModel = new FlmModel { Tag = "r2t2:1.7b", IsInstalled = true, IsSpeechRecognition = true };
+            vm.OutputDirectory = directory;
+            vm.SetAudioFile(AacFixture);
+
+            await vm.TranscribeCommand.ExecuteAsync(null);
+
+            // sample.m4a + response_format=json -> sample.json
+            var saved = Path.Combine(directory, "sample.json");
+            Assert.True(File.Exists(saved), $"没有自动保存到 {saved}");
+            Assert.Contains("测试文本", File.ReadAllText(saved));
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+        }
+    }
+
     private static TranscriptionViewModel CreateViewModel(
         RecordingClient client,
-        INotificationService notifications) =>
+        INotificationService notifications,
+        StubServerHost? host = null) =>
         new(
             client,
             new StubCatalog(),
             notifications,
             new MemorySettings(),
             new AudioPreprocessor(),
+            host ?? new StubServerHost(),
             NullLogger<TranscriptionViewModel>.Instance);
 
     private sealed class StubCatalog : IModelCatalog

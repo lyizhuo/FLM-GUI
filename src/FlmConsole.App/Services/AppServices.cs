@@ -87,6 +87,18 @@ public sealed partial class AppSettings : ObservableObject
     /// </summary>
     public string TranscriptionOutputDirectory { get; set; } = string.Empty;
 
+    /// <summary>
+    /// Where audio conversion writes its temporary WAV files. Empty uses
+    /// <c>%TEMP%\FlmConsole\audio</c>.
+    /// </summary>
+    public string AudioConversionDirectory { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Keep the converted WAV after the transcription request. Off by default:
+    /// the file is deleted as soon as the request ends.
+    /// </summary>
+    public bool KeepConvertedAudio { get; set; }
+
     /// <summary>Stop the local server while the FLM Core installer runs.</summary>
     public bool StopServerBeforeUpdate { get; set; } = true;
 }

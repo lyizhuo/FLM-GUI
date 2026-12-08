@@ -182,6 +182,7 @@ public class TranscriptionEndToEndTests
             new SilentNotifications(),
             new MemorySettings(),
             new AudioPreprocessor(),
+            new StubServerHost(),
             NullLogger<TranscriptionViewModel>.Instance);
 
         vm.SyncServerState(ServerState.Running);
@@ -235,3 +236,4 @@ public class TranscriptionEndToEndTests
         }
     }
 }
+

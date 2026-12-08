@@ -30,6 +30,7 @@ public class TranscriptionExportTests
                 new SilentNotifications(),
                 new MemorySettings(),
                 new AudioPreprocessor(),
+                new StubServerHost(),
                 NullLogger<TranscriptionViewModel>.Instance)
             {
                 Transcript = "第一行\n第二行",
@@ -73,6 +74,7 @@ public class TranscriptionExportTests
                 new SilentNotifications(),
                 new MemorySettings(),
                 new AudioPreprocessor(),
+                new StubServerHost(),
                 NullLogger<TranscriptionViewModel>.Instance)
             {
                 Transcript = "{}",
@@ -125,3 +127,4 @@ public class TranscriptionExportTests
         }
     }
 }
+

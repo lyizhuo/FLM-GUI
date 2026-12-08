@@ -309,7 +309,7 @@
                         <StackPanel Margin="0,0,0,0"
                                     Cursor="Hand"
                                     MouseLeftButtonUp="OnCyclePerfMetric"
-                                    ToolTip="点击切换 NPU / iGPU / 内存">
+                                    ToolTip="点击切换 NPU / iGPU / CPU / 内存">
                             <StackPanel.Style>
                                 <Style TargetType="StackPanel">
                                     <Style.Triggers>

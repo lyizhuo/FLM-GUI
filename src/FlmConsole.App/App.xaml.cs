@@ -230,6 +230,10 @@ public partial class App : Application
         // Foundation before upload; the converter is stateless.
         services.AddSingleton<IAudioPreprocessor, AudioPreprocessor>();
 
+        // CPU/memory/iGPU/NPU load from Windows' own counters; the app polls
+        // this whether or not flm serve is running.
+        services.AddSingleton<ISystemMetricsSampler, SystemMetricsSampler>();
+
         services.AddSingleton<IFlmLocator, FlmLocator>();
         services.AddSingleton<IFlmCli, FlmCli>();
 

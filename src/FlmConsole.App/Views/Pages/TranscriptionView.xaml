@@ -193,7 +193,7 @@
                                         Command="{Binding BrowseOutputDirectoryCommand}"
                                         Margin="8,0,0,0" />
                             </Grid>
-                            <TextBlock Text="留空则每次导出时询问；设置后直接写入该目录，同名文件自动加序号"
+                            <TextBlock Text="留空则每次导出时询问；设置后每次转写完成自动写入该目录，同名文件自动加序号"
                                        Style="{StaticResource FaintText}"
                                        Margin="0,3,0,0"
                                        TextWrapping="Wrap" />
@@ -213,7 +213,8 @@
                             </CheckBox>
 
                             <StackPanel Margin="0,10,0,0"
-                                        Visibility="{Binding StreamEnabled, Converter={StaticResource BoolToVisibility}}">
+                                        IsEnabled="{Binding StreamEnabled}"
+                                        Visibility="{Binding CanStream, Converter={StaticResource BoolToVisibility}}">
                                 <Grid>
                                     <TextBlock Text="分块大小" Style="{StaticResource MutedText}" />
                                     <TextBlock HorizontalAlignment="Right"
@@ -273,7 +274,7 @@
             </Border>
 
             <!-- ================ result card -->
-            <Border Grid.Column="1" Style="{StaticResource Card}" MinHeight="420">
+            <Border Grid.Column="1" Style="{StaticResource Card}" MinHeight="420" MaxHeight="540">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />

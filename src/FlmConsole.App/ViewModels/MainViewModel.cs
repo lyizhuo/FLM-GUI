@@ -49,6 +49,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private readonly IFlmServerClient _client;
     private readonly IModelDownloadService _downloads;
     private readonly IModelPathService _modelPath;
+    private readonly ISystemMetricsSampler _metrics;
     private readonly ILogger<MainViewModel> _logger;
     private readonly DispatcherTimer _deviceTimer;
     private readonly CancellationTokenSource _lifetime = new();
@@ -74,6 +75,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         ServerViewModel server,
         StorageViewModel storage,
         SettingsViewModel settings,
+        ISystemMetricsSampler metrics,
         ILogger<MainViewModel> logger)
     {
         _theme = theme;
@@ -82,6 +84,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         _client = client;
         _downloads = downloads;
         _modelPath = modelPath;
+        _metrics = metrics;
         _logger = logger;
 
         Overview = overview;
@@ -236,7 +239,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     private readonly List<double> _npuSamples = [];
     private readonly List<double> _gpuSamples = [];
+    private readonly List<double> _cpuSamples = [];
     private readonly List<double> _memSamples = [];
+    private SystemMetrics? _lastMetrics;
 
     /// <summary>
     /// True when the navigation rail shows labels; false collapses it to icons.
@@ -331,49 +336,89 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         _deviceTimer.Start();
     }
 
+    private bool _sampling;
+
     private async Task PollDevicesAsync()
     {
-        if (!IsServerRunning)
+        // The timer keeps sampling while the server is stopped: CPU, memory and
+        // the NPU exist whether or not FLM is running.
+        if (_sampling)
         {
-            IsNpuAvailable = false;
-            NpuPercent = 0;
-            NpuChipText = "—";
-            ClearPerfReadings();
             return;
         }
 
-        var snapshot = await _client.GetDevicesAsync(_lifetime.Token).ConfigureAwait(true);
-        if (snapshot is null)
+        _sampling = true;
+        try
         {
-            IsNpuAvailable = false;
-            NpuPercent = 0;
-            NpuChipText = "—";
-            ClearPerfReadings();
-            PerfValue = "—";
-            PerfSub = "设备读数不可用";
-            Overview.ApplyDeviceSnapshot(null);
-            return;
+            var metrics = await Task.Run(_metrics.Sample, _lifetime.Token).ConfigureAwait(true);
+            _lastMetrics = metrics;
+            ApplySystemMetrics(metrics);
+            Overview.ApplySystemMetrics(metrics);
+
+            IsNpuAvailable = metrics.NpuPresent;
+            NpuChipText = metrics.NpuPercent is { } percent
+                ? $"{percent:0}%"
+                : metrics.NpuPresent ? "可用" : "—";
+
+            if (!IsServerRunning)
+            {
+                _lastSnapshot = null;
+                Overview.ApplyDeviceSnapshot(null);
+                return;
+            }
+
+            var snapshot = await _client.GetDevicesAsync(_lifetime.Token).ConfigureAwait(true);
+            Overview.ApplyDeviceSnapshot(snapshot);
+            ApplyDeviceSnapshot(snapshot);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Device poll failed");
+        }
+        finally
+        {
+            _sampling = false;
+        }
+    }
+
+    /// <summary>Records the Windows readings and refreshes the rail card.</summary>
+    private void ApplySystemMetrics(SystemMetrics metrics)
+    {
+        if (metrics.NpuPercent is { } npu)
+        {
+            Append(_npuSamples, npu);
         }
 
-        var npu = snapshot.Npu;
-        if (npu?.UtilizationPercent is { } percent)
+        _hasNpuUtilization = metrics.NpuPercent is not null;
+
+        if (metrics.GpuPercent is { } gpu)
         {
-            IsNpuAvailable = true;
-            NpuPercent = percent;
-            NpuChipText = $"{percent:0}%";
-        }
-        else
-        {
-            // v1.0.14 reports availability, not a utilization percentage.
-            IsNpuAvailable = snapshot.NpuAvailable;
-            NpuPercent = 0;
-            NpuChipText = snapshot.NpuAvailable
-                ? snapshot.ActiveRequests > 0 ? "占用" : "可用"
-                : "—";
+            Append(_gpuSamples, gpu);
         }
 
-        Overview.ApplyDeviceSnapshot(snapshot);
-        ApplyDeviceSnapshot(snapshot);
+        if (metrics.CpuPercent is { } cpu)
+        {
+            Append(_cpuSamples, cpu);
+        }
+
+        if (metrics.MemoryUsedPercent is { } memory)
+        {
+            Append(_memSamples, memory);
+        }
+
+        RenderPerfMetric();
+
+        static void Append(List<double> series, double value)
+        {
+            series.Add(Math.Clamp(value, 0, 100));
+            while (series.Count > PerfHistoryLength)
+            {
+                series.RemoveAt(0);
+            }
+        }
     }
 
     private void OnServerStateChanged(object? sender, ServerState state)
@@ -481,7 +526,8 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         PerfMetric = PerfMetric switch
         {
             PerfMetric.Npu => PerfMetric.Gpu,
-            PerfMetric.Gpu => PerfMetric.Memory,
+            PerfMetric.Gpu => PerfMetric.Cpu,
+            PerfMetric.Cpu => PerfMetric.Memory,
             _ => PerfMetric.Npu,
         };
 
@@ -493,37 +539,28 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private bool _hasNpuUtilization;
 
     /// <summary>
-    /// Records a device sample and refreshes the rail card. Called by the shell
-    /// every couple of seconds while the server runs.
+    /// Stores FLM's snapshot. Percentages are only taken from it when the
+    /// Windows sampler could not read them (for example when PDH is disabled);
+    /// the snapshot's job is otherwise availability and queue counts.
     /// </summary>
     private void ApplyDeviceSnapshot(DeviceSnapshot? snapshot)
     {
+        _lastSnapshot = snapshot;
         if (snapshot is null)
         {
+            RenderPerfMetric();
             return;
         }
 
-        _lastSnapshot = snapshot;
-
-        // Only record a series for a device FLM actually reported. Defaulting a
-        // missing reading to zero would draw a flat 0% line and claim the NPU
-        // is idle when the endpoint does not exist at all.
-        if (snapshot.Npu?.UtilizationPercent is { } npu)
+        if (snapshot.Npu?.UtilizationPercent is { } npu && _lastMetrics?.NpuPercent is null)
         {
             Append(_npuSamples, npu);
             _hasNpuUtilization = true;
         }
 
-        if (snapshot.Gpu?.UtilizationPercent is { } gpu)
+        if (snapshot.Gpu?.UtilizationPercent is { } gpu && _lastMetrics?.GpuPercent is null)
         {
             Append(_gpuSamples, gpu);
-        }
-
-        // Memory has no percentage from FLM, only "available bytes"; express it
-        // as used share of the machine's RAM so the card stays comparable.
-        if (EstimateMemoryUsedPercent(snapshot) is { } used)
-        {
-            Append(_memSamples, used);
         }
 
         RenderPerfMetric();
@@ -538,46 +575,12 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
-    private static double? _totalMemoryGb;
-
-    /// <summary>
-    /// FLM reports only available system memory, so the used share comes from
-    /// the machine's total RAM, read once.
-    /// </summary>
-    private static double? EstimateMemoryUsedPercent(DeviceSnapshot snapshot)
-    {
-        if (snapshot.SystemMemoryAvailableBytes is not { } available)
-        {
-            return null;
-        }
-
-        _totalMemoryGb ??= GetTotalPhysicalMemoryBytes() / 1_000_000_000d;
-        if (_totalMemoryGb is not { } total || total <= 0)
-        {
-            return null;
-        }
-
-        var usedGb = total - available / 1_000_000_000d;
-        return Math.Clamp(usedGb / total * 100, 0, 100);
-    }
-
-    private static double GetTotalPhysicalMemoryBytes()
-    {
-        try
-        {
-            return GC.GetGCMemoryInfo().TotalAvailableMemoryBytes;
-        }
-        catch (Exception)
-        {
-            return 0;
-        }
-    }
-
     private void RenderPerfMetric()
     {
         var samples = PerfMetric switch
         {
             PerfMetric.Gpu => _gpuSamples,
+            PerfMetric.Cpu => _cpuSamples,
             PerfMetric.Memory => _memSamples,
             _ => _npuSamples,
         };
@@ -585,6 +588,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         PerfLabel = PerfMetric switch
         {
             PerfMetric.Gpu => "iGPU 负载",
+            PerfMetric.Cpu => "CPU 负载",
             PerfMetric.Memory => "内存占用",
             _ => "NPU 负载",
         };
@@ -597,19 +601,22 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             : PerfMetric switch
             {
                 PerfMetric.Gpu => "含其他应用占用",
+                PerfMetric.Cpu => $"{Environment.ProcessorCount} 个逻辑处理器",
                 PerfMetric.Memory => $"可用 {(100 - current):0}%",
-                _ => $"本进程 {_lastSnapshot?.Npu?.OwnUtilizationPercent ?? current:0}%",
+                _ => _lastSnapshot?.Npu?.OwnUtilizationPercent is { } own
+                    ? $"本进程 {own:0}%"
+                    : _lastSnapshot is { ActiveRequests: > 0 } busy
+                        ? $"活动请求 {busy.ActiveRequests}"
+                        : "含其他应用占用",
             };
 
-        // FLM v1.0.14 only reports whether the NPU is available and how many
-        // requests it is running. Show that instead of inventing a percentage.
-        if (PerfMetric == PerfMetric.Npu
-            && !_hasNpuUtilization
-            && _lastSnapshot is { NpuAvailable: true } status)
+        if (PerfMetric == PerfMetric.Npu && !_hasNpuUtilization)
         {
             PerfLabel = "NPU 状态";
-            PerfValue = status.ActiveRequests > 0 ? "占用" : "空闲";
-            PerfSub = $"活动请求 {status.ActiveRequests}";
+            PerfValue = _lastSnapshot is { ActiveRequests: > 0 }
+                ? "占用"
+                : _lastMetrics?.NpuPresent is true ? "可用" : "—";
+            PerfSub = _lastMetrics?.NpuName ?? "设备读数不可用";
             HasPerfReadings = false;
             PerfHistory.Clear();
             return;
@@ -623,24 +630,6 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
-    private void ClearPerfReadings()
-    {
-        _npuSamples.Clear();
-        _gpuSamples.Clear();
-        _memSamples.Clear();
-        PerfHistory.Clear();
-        _lastSnapshot = null;
-        _hasNpuUtilization = false;
-        HasPerfReadings = false;
-        PerfValue = "—";
-        PerfSub = "未运行";
-        PerfLabel = PerfMetric switch
-        {
-            PerfMetric.Gpu => "iGPU 负载",
-            PerfMetric.Memory => "内存占用",
-            _ => "NPU 负载",
-        };
-    }
 
     public async ValueTask DisposeAsync()
     {
@@ -656,5 +645,6 @@ public enum PerfMetric
 {
     Npu,
     Gpu,
+    Cpu,
     Memory,
 }

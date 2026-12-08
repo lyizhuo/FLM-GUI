@@ -73,6 +73,49 @@ public sealed partial class OverviewViewModel(
     [ObservableProperty]
     private string _npuFootprint = "—";
 
+    // ---- system-wide load (Windows counters, independent of FLM) ----
+
+    [ObservableProperty]
+    private string _cpuPercentText = "—";
+
+    [ObservableProperty]
+    private double _cpuPercent;
+
+    [ObservableProperty]
+    private bool _hasCpuUtilization;
+
+    [ObservableProperty]
+    private string _cpuFootprint = "—";
+
+    [ObservableProperty]
+    private string _gpuPercentText = "—";
+
+    [ObservableProperty]
+    private double _gpuPercent;
+
+    [ObservableProperty]
+    private bool _hasGpuUtilization;
+
+    [ObservableProperty]
+    private string _gpuFootprint = "—";
+
+    [ObservableProperty]
+    private string _memoryPercentText = "—";
+
+    [ObservableProperty]
+    private double _memoryPercent;
+
+    [ObservableProperty]
+    private bool _hasMemoryUtilization;
+
+    [ObservableProperty]
+    private string _memoryFootprint = "—";
+
+    private string? _npuName;
+    private bool _npuAvailable;
+    private int _activeRequests;
+    private int _queuedRequests;
+
     [ObservableProperty]
     private string _installedVersion = "—";
 
@@ -205,42 +248,92 @@ public sealed partial class OverviewViewModel(
         }
     }
 
-    /// <summary>Called by the shell when new device readings arrive.</summary>
-    public void ApplyDeviceSnapshot(DeviceSnapshot? snapshot)
+    /// <summary>Called by the shell with Windows CPU/memory/iGPU/NPU readings.</summary>
+    public void ApplySystemMetrics(SystemMetrics metrics)
     {
-        var npu = snapshot?.Npu;
-        if (npu?.UtilizationPercent is { } percent)
+        _npuName = metrics.NpuName;
+        if (metrics.NpuPercent is { } npu)
         {
             IsNpuAvailable = true;
             HasNpuUtilization = true;
             NpuLabel = "NPU 负载";
-            NpuPercent = percent;
-            NpuPercentText = $"{percent:0}%";
-
-            var sharedGb = (npu.MemorySharedBytes ?? 0) / 1_000_000_000d;
-            var queued = snapshot?.QueuedRequests ?? 0;
-            NpuFootprint = $"共享内存 {sharedGb:0.0} GB · 队列 {queued}";
+            NpuPercent = npu;
+            NpuPercentText = $"{npu:0}%";
         }
-        else if (snapshot is { NpuAvailable: true })
+        else if (metrics.NpuPresent)
         {
-            // v1.0.14 has no utilization endpoint; availability and active
-            // requests are still real, so show those instead of a fake 0%.
             IsNpuAvailable = true;
             HasNpuUtilization = false;
             NpuLabel = "NPU 状态";
             NpuPercent = 0;
-            NpuPercentText = snapshot.ActiveRequests > 0 ? "占用" : "可用";
-            NpuFootprint = $"FLM 活动请求 {snapshot.ActiveRequests}";
+            NpuPercentText = _activeRequests > 0 ? "占用" : "可用";
         }
         else
         {
-            IsNpuAvailable = false;
+            IsNpuAvailable = _npuAvailable;
             HasNpuUtilization = false;
             NpuLabel = "NPU 状态";
             NpuPercent = 0;
-            NpuPercentText = "—";
-            NpuFootprint = "设备读数不可用";
+            NpuPercentText = _activeRequests > 0 ? "占用" : _npuAvailable ? "可用" : "—";
         }
+
+        HasGpuUtilization = metrics.GpuPercent is not null;
+        GpuPercent = metrics.GpuPercent ?? 0;
+        GpuPercentText = metrics.GpuPercent is { } gpu ? $"{gpu:0}%" : "—";
+        GpuFootprint = metrics.GpuName ?? "设备读数不可用";
+
+        HasCpuUtilization = metrics.CpuPercent is not null;
+        CpuPercent = metrics.CpuPercent ?? 0;
+        CpuPercentText = metrics.CpuPercent is { } cpu ? $"{cpu:0}%" : "—";
+        CpuFootprint = $"{Environment.ProcessorCount} 个逻辑处理器";
+
+        HasMemoryUtilization = metrics.MemoryUsedPercent is not null;
+        MemoryPercent = metrics.MemoryUsedPercent ?? 0;
+        MemoryPercentText = metrics.MemoryUsedPercent is { } memory ? $"{memory:0}%" : "—";
+        MemoryFootprint = metrics is { MemoryAvailableBytes: { } available, MemoryTotalBytes: { } total }
+            ? $"可用 {available / 1_000_000_000d:0.0} GB / 共 {total / 1_000_000_000d:0.0} GB"
+            : "设备读数不可用";
+
+        RefreshNpuFootprint();
+    }
+
+    /// <summary>Called by the shell when FLM's own device snapshot arrives.</summary>
+    public void ApplyDeviceSnapshot(DeviceSnapshot? snapshot)
+    {
+        _npuAvailable = snapshot?.NpuAvailable ?? false;
+        _activeRequests = snapshot?.ActiveRequests ?? 0;
+        _queuedRequests = snapshot?.QueuedRequests ?? 0;
+
+        // Utilization comes from Windows counters; the snapshot only adds the
+        // availability and request counts that only FLM knows.
+        if (!HasNpuUtilization)
+        {
+            NpuLabel = "NPU 状态";
+            NpuPercentText = _activeRequests > 0 ? "占用" : (_npuAvailable || _npuName is not null ? "可用" : "—");
+        }
+
+        RefreshNpuFootprint();
+    }
+
+    private void RefreshNpuFootprint()
+    {
+        var parts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(_npuName))
+        {
+            parts.Add(_npuName);
+        }
+
+        if (_activeRequests > 0)
+        {
+            parts.Add($"活动请求 {_activeRequests}");
+        }
+
+        if (_queuedRequests > 0)
+        {
+            parts.Add($"队列 {_queuedRequests}");
+        }
+
+        NpuFootprint = parts.Count > 0 ? string.Join(" · ", parts) : "设备读数不可用";
     }
 
     /// <summary>Called by the shell when the server process changes state.</summary>

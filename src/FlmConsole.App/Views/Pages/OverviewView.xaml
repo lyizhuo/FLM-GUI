@@ -14,6 +14,7 @@
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
             <!-- ============================================ launcher -->
@@ -222,8 +223,75 @@
                 </Border>
             </UniformGrid>
 
+            <!-- ============================================ system load -->
+            <UniformGrid Grid.Row="2" Columns="3" Margin="0,0,0,16">
+                <!-- cpu -->
+                <Border Style="{StaticResource Card}" Margin="0,0,10,0" Padding="15,14">
+                    <StackPanel>
+                        <TextBlock Text="CPU 负载" Style="{StaticResource FaintText}" />
+                        <TextBlock Text="{Binding CpuPercentText}" Style="{StaticResource StatValueText}" Margin="0,5,0,0" />
+                        <Border Height="4" CornerRadius="2" Background="{DynamicResource BorderSoftBrush}" Margin="0,8,0,0"
+                                Visibility="{Binding HasCpuUtilization, Converter={StaticResource BoolToVisibility}}">
+                            <Border HorizontalAlignment="Left" CornerRadius="2" Background="{DynamicResource PurpleBrush}">
+                                <Border.Width>
+                                    <MultiBinding Converter="{StaticResource RatioToWidth}">
+                                        <Binding Path="CpuPercent" />
+                                        <Binding Path="ActualWidth" ElementName="CpuTrack" />
+                                    </MultiBinding>
+                                </Border.Width>
+                            </Border>
+                        </Border>
+                        <TextBlock x:Name="CpuTrack" Text="{Binding CpuFootprint}" Style="{StaticResource FaintText}" Margin="0,7,0,0" />
+                    </StackPanel>
+                </Border>
+
+                <!-- igpu -->
+                <Border Style="{StaticResource Card}" Margin="0,0,10,0" Padding="15,14">
+                    <StackPanel>
+                        <TextBlock Text="iGPU 负载" Style="{StaticResource FaintText}" />
+                        <TextBlock Text="{Binding GpuPercentText}" Style="{StaticResource StatValueText}" Margin="0,5,0,0" />
+                        <Border Height="4" CornerRadius="2" Background="{DynamicResource BorderSoftBrush}" Margin="0,8,0,0"
+                                Visibility="{Binding HasGpuUtilization, Converter={StaticResource BoolToVisibility}}">
+                            <Border HorizontalAlignment="Left" CornerRadius="2" Background="{DynamicResource AmberBrush}">
+                                <Border.Width>
+                                    <MultiBinding Converter="{StaticResource RatioToWidth}">
+                                        <Binding Path="GpuPercent" />
+                                        <Binding Path="ActualWidth" ElementName="GpuTrack" />
+                                    </MultiBinding>
+                                </Border.Width>
+                            </Border>
+                        </Border>
+                        <TextBlock x:Name="GpuTrack"
+                                   Text="{Binding GpuFootprint}"
+                                   Style="{StaticResource FaintText}"
+                                   TextTrimming="CharacterEllipsis"
+                                   Margin="0,7,0,0" />
+                    </StackPanel>
+                </Border>
+
+                <!-- memory -->
+                <Border Style="{StaticResource Card}" Padding="15,14">
+                    <StackPanel>
+                        <TextBlock Text="内存占用" Style="{StaticResource FaintText}" />
+                        <TextBlock Text="{Binding MemoryPercentText}" Style="{StaticResource StatValueText}" Margin="0,5,0,0" />
+                        <Border Height="4" CornerRadius="2" Background="{DynamicResource BorderSoftBrush}" Margin="0,8,0,0"
+                                Visibility="{Binding HasMemoryUtilization, Converter={StaticResource BoolToVisibility}}">
+                            <Border HorizontalAlignment="Left" CornerRadius="2" Background="{DynamicResource GreenBrush}">
+                                <Border.Width>
+                                    <MultiBinding Converter="{StaticResource RatioToWidth}">
+                                        <Binding Path="MemoryPercent" />
+                                        <Binding Path="ActualWidth" ElementName="MemTrack" />
+                                    </MultiBinding>
+                                </Border.Width>
+                            </Border>
+                        </Border>
+                        <TextBlock x:Name="MemTrack" Text="{Binding MemoryFootprint}" Style="{StaticResource FaintText}" Margin="0,7,0,0" />
+                    </StackPanel>
+                </Border>
+            </UniformGrid>
+
             <!-- ============================================ content -->
-            <Grid Grid.Row="2">
+            <Grid Grid.Row="3">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="330" />

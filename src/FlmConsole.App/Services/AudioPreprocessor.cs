@@ -32,10 +32,13 @@ public interface IAudioPreprocessor
 /// <summary>A file ready to upload, plus the temporary file that may back it.</summary>
 public sealed class PreparedAudio : IDisposable
 {
-    private PreparedAudio(string path, bool converted)
+    private readonly bool _deleteOnDispose;
+
+    private PreparedAudio(string path, bool converted, bool deleteOnDispose)
     {
         Path = path;
         Converted = converted;
+        _deleteOnDispose = deleteOnDispose;
     }
 
     /// <summary>Path to hand to the transcription request.</summary>
@@ -44,15 +47,16 @@ public sealed class PreparedAudio : IDisposable
     /// <summary>True when <see cref="Path"/> is a temporary conversion of the input.</summary>
     public bool Converted { get; }
 
-    public static PreparedAudio Original(string path) => new(path, converted: false);
+    public static PreparedAudio Original(string path) => new(path, converted: false, deleteOnDispose: false);
 
-    internal static PreparedAudio Temporary(string path) => new(path, converted: true);
+    internal static PreparedAudio Temporary(string path, bool deleteOnDispose) =>
+        new(path, converted: true, deleteOnDispose);
 
     public void Dispose()
     {
-        if (Converted)
+        if (_deleteOnDispose)
         {
-            AudioTemporaryFiles.TryDelete(Path);
+            AudioConversionFiles.TryDelete(Path);
         }
     }
 }
@@ -83,8 +87,14 @@ public sealed class AudioPreprocessor : IAudioPreprocessor
     /// <summary>Whisper's input rate; FLM resamples to it anyway.</summary>
     public const int TargetSampleRate = 16_000;
 
-    private const string TempFolderName = "FlmConsole";
-    private const string TempSubfolderName = "audio";
+    private readonly IAppSettingsStore? _settings;
+
+    /// <param name="settings">Supplies the conversion directory and keep policy;
+    /// null uses the built-in defaults (tests and throwaway tools).</param>
+    public AudioPreprocessor(IAppSettingsStore? settings = null)
+    {
+        _settings = settings;
+    }
 
     // Media Foundation is started once per process. A failure is cached too:
     // retrying MFStartup on Windows N without the Media Feature Pack cannot help.
@@ -107,7 +117,7 @@ public sealed class AudioPreprocessor : IAudioPreprocessor
         return Task.Run(() => Prepare(path, progress, cancellationToken), cancellationToken);
     }
 
-    private static PreparedAudio Prepare(
+    private PreparedAudio Prepare(
         string path,
         IProgress<double>? progress,
         CancellationToken cancellationToken)
@@ -137,16 +147,28 @@ public sealed class AudioPreprocessor : IAudioPreprocessor
         return Convert(path, progress, cancellationToken);
     }
 
-    private static PreparedAudio Convert(
+    private PreparedAudio Convert(
         string path,
         IProgress<double>? progress,
         CancellationToken cancellationToken)
     {
         EnsureMediaFoundation();
 
-        var directory = Path.Combine(Path.GetTempPath(), TempFolderName, TempSubfolderName);
-        Directory.CreateDirectory(directory);
-        AudioTemporaryFiles.TryDeleteStale(directory, TimeSpan.FromDays(1));
+        var settings = _settings?.Load();
+        var keep = settings?.KeepConvertedAudio ?? false;
+        var directory = AudioConversionFiles.Resolve(settings?.AudioConversionDirectory);
+
+        try
+        {
+            Directory.CreateDirectory(directory);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new AudioConversionException($"无法创建音频转换目录：{directory}", ex);
+        }
+
+        AudioConversionFiles.TryDeleteStale(
+            directory, keep ? AudioConversionFiles.KeepRetention : AudioConversionFiles.SweepRetention);
 
         var output = Path.Combine(directory, $"{Guid.NewGuid():N}.wav");
         var partial = output + ".part";
@@ -202,24 +224,24 @@ public sealed class AudioPreprocessor : IAudioPreprocessor
             File.Move(partial, output);
             progress?.Report(1d);
 
-            return PreparedAudio.Temporary(output);
+            return PreparedAudio.Temporary(output, deleteOnDispose: !keep);
         }
         catch (OperationCanceledException)
         {
-            AudioTemporaryFiles.TryDelete(partial);
-            AudioTemporaryFiles.TryDelete(output);
+            AudioConversionFiles.TryDelete(partial);
+            AudioConversionFiles.TryDelete(output);
             throw;
         }
         catch (AudioConversionException)
         {
-            AudioTemporaryFiles.TryDelete(partial);
-            AudioTemporaryFiles.TryDelete(output);
+            AudioConversionFiles.TryDelete(partial);
+            AudioConversionFiles.TryDelete(output);
             throw;
         }
         catch (Exception ex)
         {
-            AudioTemporaryFiles.TryDelete(partial);
-            AudioTemporaryFiles.TryDelete(output);
+            AudioConversionFiles.TryDelete(partial);
+            AudioConversionFiles.TryDelete(output);
             throw new AudioConversionException(Describe(ex), ex);
         }
     }
@@ -309,49 +331,3 @@ internal sealed class MultichannelToMonoSampleProvider : ISampleProvider
     }
 }
 
-/// <summary>Best-effort deletion; a locked file is left for the next-day sweep.</summary>
-internal static class AudioTemporaryFiles
-{
-    public static void TryDelete(string path)
-    {
-        try
-        {
-            if (File.Exists(path))
-            {
-                File.Delete(path);
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // A player or another instance may still hold it.
-        }
-    }
-
-    /// <summary>Removes leftovers from a crash; live conversions are far newer.</summary>
-    public static void TryDeleteStale(string directory, TimeSpan age)
-    {
-        try
-        {
-            var cutoff = DateTime.UtcNow - age;
-            foreach (var file in Directory.EnumerateFiles(directory, "*.wav"))
-            {
-                if (File.GetLastWriteTimeUtc(file) < cutoff)
-                {
-                    TryDelete(file);
-                }
-            }
-
-            foreach (var file in Directory.EnumerateFiles(directory, "*.part"))
-            {
-                if (File.GetLastWriteTimeUtc(file) < cutoff)
-                {
-                    TryDelete(file);
-                }
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // Cleanup is opportunistic.
-        }
-    }
-}

@@ -186,6 +186,80 @@
                             </Border>
                         </StackPanel>
                     </Border>
+
+                    <!-- audio conversion temp files -->
+                    <Border Style="{StaticResource Card}" Margin="0,14,0,0">
+                        <StackPanel>
+                            <Border Padding="16,13" BorderBrush="{DynamicResource BorderSoftBrush}" BorderThickness="0,0,0,1">
+                                <StackPanel>
+                                    <TextBlock Text="音频转换临时文件" Style="{StaticResource H2Text}" />
+                                    <TextBlock Text="m4a、aac、wma 等先转成 16 kHz WAV 再上传"
+                                               Style="{StaticResource FaintText}"
+                                               Margin="0,2,0,0" />
+                                </StackPanel>
+                            </Border>
+
+                            <StackPanel Margin="16,14">
+                                <TextBlock Text="转换目录" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <TextBox Grid.Column="0"
+                                             Style="{StaticResource MonoInput}"
+                                             Text="{Binding ConversionDirectory, Mode=OneWay}"
+                                             IsReadOnly="True" />
+                                    <Button Grid.Column="1"
+                                            Style="{StaticResource SmallButton}"
+                                            Content="浏览…"
+                                            Command="{Binding BrowseConversionDirectoryCommand}"
+                                            Margin="6,0,0,0"
+                                            Height="32" />
+                                    <Button Grid.Column="2"
+                                            Style="{StaticResource SmallButton}"
+                                            Content="恢复默认"
+                                            Command="{Binding ResetConversionDirectoryCommand}"
+                                            Margin="6,0,0,0"
+                                            Height="32" />
+                                </Grid>
+
+                                <TextBlock Text="{Binding ConversionPathSource}"
+                                           Style="{StaticResource FaintText}"
+                                           Margin="0,4,0,0" />
+
+                                <Grid Margin="0,10,0,0">
+                                    <TextBlock Text="{Binding ConversionUsageText}"
+                                               Style="{StaticResource FaintText}"
+                                               VerticalAlignment="Center" />
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                        <Button Style="{StaticResource GhostButton}"
+                                                Content="打开目录"
+                                                Command="{Binding OpenConversionFolderCommand}"
+                                                Margin="0,0,6,0" />
+                                        <Button Style="{StaticResource SmallButton}"
+                                                Content="立即清理"
+                                                Command="{Binding ClearConversionsCommand}"
+                                                IsEnabled="{Binding CanClearConversions}" />
+                                    </StackPanel>
+                                </Grid>
+
+                                <CheckBox Style="{StaticResource SwitchToggle}"
+                                          IsChecked="{Binding KeepConvertedAudio}"
+                                          Margin="0,12,0,0">
+                                    <TextBlock Text="转写结束后保留转换文件"
+                                               FontSize="12.5"
+                                               Foreground="{DynamicResource TextBrush}" />
+                                </CheckBox>
+                                <TextBlock Text="默认请求结束即删除；开启保留后最多留 7 天，也可以在这里手动清理。"
+                                           Style="{StaticResource FaintText}"
+                                           Margin="0,3,0,0"
+                                           TextWrapping="Wrap" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
 
                 <!-- installation -->
