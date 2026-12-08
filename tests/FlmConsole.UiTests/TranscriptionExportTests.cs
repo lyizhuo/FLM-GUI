@@ -29,6 +29,7 @@ public class TranscriptionExportTests
                 catalog,
                 new SilentNotifications(),
                 new MemorySettings(),
+                new AudioPreprocessor(),
                 NullLogger<TranscriptionViewModel>.Instance)
             {
                 Transcript = "第一行\n第二行",
@@ -71,6 +72,7 @@ public class TranscriptionExportTests
                 catalog,
                 new SilentNotifications(),
                 new MemorySettings(),
+                new AudioPreprocessor(),
                 NullLogger<TranscriptionViewModel>.Instance)
             {
                 Transcript = "{}",

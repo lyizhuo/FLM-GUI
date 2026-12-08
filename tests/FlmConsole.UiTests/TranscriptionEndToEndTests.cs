@@ -181,6 +181,7 @@ public class TranscriptionEndToEndTests
             catalog,
             new SilentNotifications(),
             new MemorySettings(),
+            new AudioPreprocessor(),
             NullLogger<TranscriptionViewModel>.Instance);
 
         vm.SyncServerState(ServerState.Running);

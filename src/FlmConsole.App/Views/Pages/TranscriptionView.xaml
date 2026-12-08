@@ -100,7 +100,7 @@
                                                HorizontalAlignment="Center"
                                                Margin="0,9,0,0"
                                                Foreground="{DynamicResource TextStrongBrush}" />
-                                    <TextBlock Text="wav · mp3 · flac · ogg · m4a"
+                                    <TextBlock Text="wav · mp3 · flac · ogg · m4a · aac · wma"
                                                Style="{StaticResource FaintText}"
                                                HorizontalAlignment="Center"
                                                Margin="0,3,0,0" />

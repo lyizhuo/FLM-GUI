@@ -58,7 +58,21 @@ FLM 的类型是 `llm` / `asr` / `embedding` / `decision`，**每类型各驻留
 
 不要"优化"这段代码。
 
-### 2.4 技术栈约束
+### 2.4 音频格式：只认 FLM 自带解码器
+
+FLM v1.0.14 起不再用 FFmpeg：`audio_decoder.cpp` 只用 dr_wav/dr_flac/dr_mp3 +
+libvorbis/libopus（宽松许可），并**明确拒绝 AAC**。它按文件内容嗅探，改后缀没用。
+
+| 能直读 | 不能读（要先转换） |
+|---|---|
+| WAV/RF64/W64/AIFF、FLAC、MP3、Ogg（Vorbis/Opus/FLAC）、WebM/Matroska（仅 Opus） | M4A/MP4/MOV/3GP（AAC）、裸 AAC(ADTS)、WMA、AMR、CAF、APE、WavPack |
+
+GUI 在转写前把不支持的文件转成 16 kHz 单声道 WAV：`Core/Audio/AudioContainerSniffer`
+判定容器，`App/Services/AudioPreprocessor` 用 Windows Media Foundation（经 NAudio）解码。
+这是系统自带能力，不要换成打包 ffmpeg（发布包会 +78–171 MB，还带来 LGPL 义务）。
+不要把 m4a 直接交给 FLM，也不要只按扩展名判断格式。
+
+### 2.5 技术栈约束
 
 | 项 | 决定 | 原因 |
 |---|---|---|
@@ -92,6 +106,7 @@ FLM-GUI/
 ├─ src/
 │  ├─ FlmConsole.Core/   ← 无 UI 依赖，可单测
 │  │  ├─ Cli/            定位 flm.exe、子进程封装、ANSI 解析
+│  │  ├─ Audio/          音频容器嗅探（判断 FLM 能否直读）
 │  │  ├─ Catalog/        模型目录解析、下载服务、厂商映射
 │  │  ├─ Http/           HTTP 客户端、SSE 解析、请求/响应契约
 │  │  ├─ Server/         serve 进程生命周期
@@ -103,7 +118,7 @@ FLM-GUI/
 │     ├─ ViewModels/     MainViewModel + 7 个页面 VM
 │     ├─ Views/Pages/    7 个页面
 │     ├─ Controls/       无边框、DWM 圆角、自适应面板、托盘图标
-│     ├─ Services/       主题、通知、设置持久化、**共享模型目录**
+│     ├─ Services/       主题、通知、设置持久化、**共享模型目录**、音频格式转换
 │     ├─ Theme/          双主题调色板 + 全部控件样式
 │     └─ Rendering/      离屏快照渲染器
 │
@@ -111,8 +126,8 @@ FLM-GUI/
 ├─ packaging/README.txt  ← 发布包内说明（@VERSION@ 由脚本替换）
 │
 └─ tests/
-   ├─ FlmConsole.Tests/   63 个（含真实 flm.exe 集成测试）
-   └─ FlmConsole.UiTests/ 51 个（VM 行为、窗口尺寸、托盘菜单、配色对比度、导出 + 真实对话/转写 E2E）
+   ├─ FlmConsole.Tests/   92 个（含真实 flm.exe 集成测试、音频容器嗅探）
+   └─ FlmConsole.UiTests/ 61 个（VM 行为、窗口尺寸、托盘菜单、配色对比度、导出、音频转换 + 真实对话/转写 E2E）
 ```
 
 ---
@@ -226,9 +241,9 @@ src/FlmConsole.App/bin/Debug/net10.0-windows/FlmConsole.exe --render-snapshots /
 ### 7.2 测试
 
 ```bash
-dotnet test FlmConsole.sln -m:1                 # 全部 114 个（63 Core + 51 UI）
-dotnet test tests/FlmConsole.Tests              # 63 个，含真实 flm.exe
-dotnet test tests/FlmConsole.UiTests            # 51 个，含真实对话/转写 E2E
+dotnet test FlmConsole.sln -m:1                 # 全部 153 个（92 Core + 61 UI）
+dotnet test tests/FlmConsole.Tests              # 92 个，含真实 flm.exe
+dotnet test tests/FlmConsole.UiTests            # 61 个，含真实对话/转写 E2E
 ```
 
 **必须串行，而且要跨项目串行**：
@@ -270,7 +285,7 @@ dotnet test tests/FlmConsole.UiTests
 - 设备接口降级（`/api/npu/status`：可用状态 + 活动请求）
 - 设置项不再是假开关：主题、ModelScope、启动检查更新、更新前停服务
 - Release 自包含包 `artifacts/FLM-Console-0.1.7-win-x64.zip`（73.6 MB exe）
-- 114 个测试全绿（含真实对话/流式转写 E2E）
+- 153 个测试全绿（含真实对话/流式转写 E2E、m4a→WAV 转换）
 - 默认窗口 1100×720 DIP，按工作区收缩并记住上次大小
 - 语音转写可设置输出目录：导出直接写盘、重名自动编号；路径持久化
 - 模型库切页缓存 + 分批加载；loading/empty 占位；切回实测 27ms
@@ -282,6 +297,8 @@ dotnet test tests/FlmConsole.UiTests
 - 首页启动槽位显式提供「不加载」选项，默认不预选；至少选一个模型才能启动
 - 修复启动服务闪退：后台状态事件统一 marshal 回 UI；HttpClient 改用绝对 URI，
   端口重配不再改 BaseAddress；真实启动 qwen3:0.6b → 停止全流程已跑通
+- 语音转写支持 m4a/aac/wma/mp4 等 FLM 不认识的格式：本地转 16 kHz WAV 后再上传，
+  带转换进度、临时文件清理和可读的错误提示（NAudio + Media Foundation）
 
 ### 未完成
 1. **折叠侧栏的视觉未验收**（原因见 7.1 的警告；需要别的截图手段）
@@ -313,6 +330,7 @@ dotnet test tests/FlmConsole.UiTests
 |---|---|
 | FLM 输出解析 | `Core/Cli/AnsiLineSplitter.cs`（pull 进度靠它） |
 | 音频上传 | `Core/Http/FlmServerClient.cs` 的 `TranscribeAsync`（手写 multipart，别动） |
+| 音频格式判定 / 本地转换 | `Core/Audio/AudioContainerSniffer.cs` + `App/Services/AudioPreprocessor.cs`（Media Foundation，别换成 ffmpeg） |
 | HTTP 端口重配 | `Core/Http/FlmServerClient.cs` 的 `Endpoint()` / `Reconfigure()`（绝对 URI） |
 | 后台事件 marshal | `App/ViewModels/MainViewModel.cs` 的 `_dispatcher` 分发 |
 | 模型类型判定 | `Core/Catalog/FlmModelParser.cs` |
@@ -329,3 +347,4 @@ dotnet test tests/FlmConsole.UiTests
 | 对比度回归 | `tests/FlmConsole.UiTests/PaletteContrastTests.cs`（≥4.5:1） |
 | 卡片自适应 | `App/Controls/AutoFillPanel.cs` |
 | 原型设计依据 | `RESEARCH.md`（完整接口调研） |
+

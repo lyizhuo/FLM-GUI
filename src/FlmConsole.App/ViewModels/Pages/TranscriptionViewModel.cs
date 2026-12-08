@@ -4,6 +4,7 @@ using System.IO;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using FlmConsole.App.Services;
+using FlmConsole.Core.Audio;
 using FlmConsole.Core.Catalog;
 using FlmConsole.Core.Cli;
 using FlmConsole.Core.Http;
@@ -30,13 +31,23 @@ public sealed record TranscriptionHistoryRow(
 /// </summary>
 public sealed partial class TranscriptionViewModel : PageViewModel
 {
-    private static readonly string[] SupportedExtensions =
-        [".wav", ".mp3", ".flac", ".ogg", ".m4a", ".opus", ".wma", ".aac"];
+    /// <summary>
+    /// Formats the picker offers. The list is broader than what FLM decodes:
+    /// the preprocessor converts m4a/aac/wma/mp4 and friends before upload, so
+    /// they are accepted here as well.
+    /// </summary>
+    private const string AudioFileFilter =
+        "音频文件|*.wav;*.wave;*.flac;*.mp3;*.ogg;*.oga;*.opus;*.m4a;*.m4b;*.mp4;*.mov;" +
+        "*.3gp;*.3g2;*.aac;*.adts;*.wma;*.asf;*.aiff;*.aif;*.aifc;*.caf;*.w64;*.webm;*.mkv;*.mka" +
+        "|所有文件|*.*";
+
+    private const string SupportedFormatHint = "WAV、FLAC、MP3、Ogg、M4A、AAC、WMA、MP4 等";
 
     private readonly IFlmServerClient _client;
     private readonly IModelCatalog _catalog;
     private readonly INotificationService _notifications;
     private readonly IAppSettingsStore _settingsStore;
+    private readonly IAudioPreprocessor _audioPreprocessor;
     private readonly ILogger<TranscriptionViewModel> _logger;
     private CancellationTokenSource? _transcriptionCts;
 
@@ -45,12 +56,14 @@ public sealed partial class TranscriptionViewModel : PageViewModel
         IModelCatalog catalog,
         INotificationService notifications,
         IAppSettingsStore settingsStore,
+        IAudioPreprocessor audioPreprocessor,
         ILogger<TranscriptionViewModel> logger)
     {
         _client = client;
         _catalog = catalog;
         _notifications = notifications;
         _settingsStore = settingsStore;
+        _audioPreprocessor = audioPreprocessor;
         _logger = logger;
 
         // Assign the backing field: there is no UI bound yet, and saving the
@@ -259,7 +272,7 @@ public sealed partial class TranscriptionViewModel : PageViewModel
         var dialog = new Microsoft.Win32.OpenFileDialog
         {
             Title = "选择音频文件",
-            Filter = "音频文件|*.wav;*.mp3;*.flac;*.ogg;*.m4a;*.opus;*.wma;*.aac|所有文件|*.*",
+            Filter = AudioFileFilter,
             CheckFileExists = true,
         };
 
@@ -272,10 +285,22 @@ public sealed partial class TranscriptionViewModel : PageViewModel
     /// <summary>Accepts a dropped file.</summary>
     public void SetAudioFile(string path)
     {
-        var extension = Path.GetExtension(path);
-        if (!SupportedExtensions.Contains(extension, StringComparer.OrdinalIgnoreCase))
+        // Extensions lie: an m4a renamed to .wav is still AAC, and the server
+        // sniffs the bytes. Decide by content instead of by suffix.
+        AudioContainer container;
+        try
         {
-            _notifications.Warning("不支持的音频格式", $"支持 {string.Join(", ", SupportedExtensions)}");
+            container = AudioContainerSniffer.Detect(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _notifications.Error("无法读取音频文件", ex.Message);
+            return;
+        }
+
+        if (container is AudioContainer.Unknown)
+        {
+            _notifications.Warning("不支持的音频格式", $"无法识别这个文件的内容。支持 {SupportedFormatHint}。");
             return;
         }
 
@@ -283,9 +308,13 @@ public sealed partial class TranscriptionViewModel : PageViewModel
         AudioFileName = Path.GetFileName(path);
         HasAudioFile = true;
 
+        var extension = Path.GetExtension(path);
+        var format = string.IsNullOrEmpty(extension)
+            ? "音频"
+            : extension.TrimStart('.').ToUpperInvariant();
         var info = new FileInfo(path);
         var megabytes = info.Length / 1024d / 1024d;
-        AudioFileDetail = $"{extension.TrimStart('.').ToUpperInvariant()} · {megabytes:0.0} MB";
+        AudioFileDetail = $"{format} · {megabytes:0.0} MB";
         UpdateCommands();
     }
 
@@ -328,9 +357,34 @@ public sealed partial class TranscriptionViewModel : PageViewModel
 
         try
         {
+            // FLM decodes wav/flac/mp3/ogg itself; anything else (m4a, aac,
+            // wma, mp4...) is converted to 16 kHz mono WAV first, locally.
+            if (_audioPreprocessor.NeedsConversion(AudioFilePath))
+            {
+                StatusText = "正在转换音频…";
+                ResultMeta = "音频转换中";
+            }
+
+            // Progress callbacks can still be in flight when the conversion
+            // returns; gate them so a late one cannot overwrite "转写中…".
+            var converting = 1;
+            var conversionProgress = new Progress<double>(value =>
+            {
+                if (Volatile.Read(ref converting) == 1)
+                {
+                    StatusText = $"正在转换音频… {value:P0}";
+                }
+            });
+
+            using var prepared = await _audioPreprocessor.PrepareAsync(
+                AudioFilePath, conversionProgress, _transcriptionCts.Token).ConfigureAwait(true);
+            Volatile.Write(ref converting, 0);
+            StatusText = "转写中…";
+            ResultMeta = useStream ? "流式输出中" : "整文件转写中";
+
             var request = new TranscriptionRequest
             {
-                FilePath = AudioFilePath,
+                FilePath = prepared.Path,
                 Model = SelectedModel.Tag,
                 ResponseFormat = ResponseFormat,
                 Language = Language == "自动检测" ? null : Language,
@@ -384,6 +438,18 @@ public sealed partial class TranscriptionViewModel : PageViewModel
         catch (OperationCanceledException)
         {
             StatusText = "已取消";
+        }
+        catch (AudioConversionException ex)
+        {
+            _logger.LogWarning(ex, "Audio conversion failed");
+            _notifications.Error("音频转换失败", ex.Message);
+            StatusText = "转换失败";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(ex, "Audio file could not be read");
+            _notifications.Error("无法读取音频文件", ex.Message);
+            StatusText = "失败";
         }
         catch (Exception ex)
         {

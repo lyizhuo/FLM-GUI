@@ -44,7 +44,7 @@ public class ShellViewModelTests
             new ModelsViewModel(catalog, new NoDownloads(), client, new NoServerHost(), notifications, new TempPath(),
                 new MemorySettings(), NullLogger<ModelsViewModel>.Instance),
             new TranscriptionViewModel(client, catalog, notifications, new MemorySettings(),
-                NullLogger<TranscriptionViewModel>.Instance),
+                new AudioPreprocessor(), NullLogger<TranscriptionViewModel>.Instance),
             new ChatViewModel(client, catalog, notifications, NullLogger<ChatViewModel>.Instance),
             new ServerViewModel(new NoServerHost(), client, catalog, notifications, NullLogger<ServerViewModel>.Instance),
             new StorageViewModel(new TempPath(), cli, catalog, validation, notifications, NullLogger<StorageViewModel>.Instance),

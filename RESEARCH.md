@@ -133,6 +133,23 @@ FLM 不是一个完整的可编程平台，它的能力分成三层，**GUI 必�
 | `chunk_size_ms` | 80–2000，默认 1000（仅 R2T2） |
 | `unfixed_token_num` | 末尾保留几个可变 token，默认 1 |
 
+### 音频格式：只认 FLM 自带解码器
+
+FLM v1.0.14 起不再用 FFmpeg：`src/common/audio/audio_decoder.cpp` 只用
+dr_wav/dr_flac/dr_mp3（public domain / MIT-0）和 libvorbis/libopus（BSD-3），
+并**明确拒绝 AAC**——嗅到 MP4 的 `ftyp` 或 ADTS 就返回
+`"AAC/M4A/MP4 audio is not supported"`。上游 PR #809 的表格同样写着
+`AAC (.m4a/.mp4/ADTS) | rejected`。它按文件内容嗅探，改后缀没用。
+
+| 能直读 | 不能读 |
+|---|---|
+| WAV/RF64/W64/AIFF、FLAC、MP3、Ogg（Vorbis/Opus/FLAC）、WebM/Matroska（仅 Opus） | M4A/MP4/MOV/3GP（AAC）、裸 AAC(ADTS)、WMA、AMR、CAF、APE、WavPack |
+
+GUI 因此在转写前把不支持的文件转成 **16 kHz 单声道 WAV**（FLM 反正要转成
+这个格式）：`Core/Audio/AudioContainerSniffer` 按魔数判定容器，
+`App/Services/AudioPreprocessor` 用 Windows Media Foundation（经 NAudio，MIT）
+解码、降混、重采样。不打包 ffmpeg：官方 LGPL 构建会让发布包 +78–171 MB。
+
 ### 流式返回（SSE）
 
 ```
