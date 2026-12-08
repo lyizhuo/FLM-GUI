@@ -186,7 +186,10 @@ data: [DONE]
 - **长音频超时**：整文件转写可能跑十几分钟，转写请求使用独立的无限超时
   HttpClient；普通 10 分钟超时会把它误杀成“已取消”。用户点停止才算取消。
 - **日志**：`%LOCALAPPDATA%\FlmConsole\logs\flm-console.log`（5 MB 轮换），
-  记录启动、服务状态与转写异常，不记录转录正文。
+  记录启动、服务状态与转写异常，不记录转录正文。Whisper 运行中每分钟写一行
+  `Transcription still running`，状态行附带 NPU 负载；FLM 的模型生命周期行
+  （`Transforming audio to text`、`Length of audio`、错误）会落盘，
+  `/api/npu/status` 轮询不落盘且转写期间暂停。
 - **转换临时文件**：默认 `%TEMP%\FlmConsole\audio`，请求结束即删；目录可在
   「存储与路径」页修改，可开启保留（最多 7 天，可手动清理）。
 - **系统负载**：CPU 用 `GetSystemTimes`、内存用 `GlobalMemoryStatusEx`、

@@ -177,6 +177,9 @@ FLM-GUI/
   只有用户点停止才是「已取消」；请求自行中断显示「失败」并写日志
 - 应用日志：`%LOCALAPPDATA%\FlmConsole\logs\flm-console.log`（5 MB 轮换），
   设置页「打开日志」可打开；记录启动、服务状态、转写开始/结束/异常，不记录转录正文
+- Whisper 没有进度事件：运行中每秒刷新「已用时 + NPU 负载」，每分钟向日志写一行
+  `Transcription still running`；FLM 的 `Transforming audio to text`、`Length of audio`
+  与错误行也会落盘，`/api/npu/status` 轮询不写日志，转写期间暂停该轮询
 - 结果框内部滚动（`MaxHeight=540`），长文本不能把窗口顶高
 - 「分块大小」在模型支持流式时**始终占位**、仅用 `IsEnabled` 跟随开关，
   否则开关切换会改变卡片高度、连带页面滚动条与宽度抖动
@@ -331,6 +334,8 @@ dotnet test tests/FlmConsole.UiTests
   带转换进度、临时文件清理和可读的错误提示（NAudio + Media Foundation）
 - 转写页服务未运行时自动按选中 ASR 模型启动 `flm serve`；输出目录非空时完成即自动保存
 - 长音频转写不再被 10 分钟 HTTP 超时误杀；用户取消与请求中断分开显示
+- 长任务可观测：状态带 NPU 负载，日志每分钟一行进度、模型生命周期行落盘，
+  转写期间不再刷 `/api/npu/status`
 - 总览第一行增加「语音转写」卡（空闲/转录中/上次结果）；应用日志落盘并可在设置页打开
 - 负载读数接入 Windows：DXCore + PDH 读 NPU/iGPU，`GetSystemTimes` 读 CPU，
   `GlobalMemoryStatusEx` 读内存；2 秒后台采样，不依赖 FLM 版本
