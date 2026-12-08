@@ -499,24 +499,37 @@ public sealed partial class TranscriptionViewModel : PageViewModel
     {
         if (_serverHost.State == ServerState.Running)
         {
-            ServerReady = true;
-            return true;
-        }
+            // Running is not enough: Whisper only transcribes when serve was
+            // started with -a, and a chat-only server has no ASR slot loaded.
+            if (_serverHost.CurrentSettings is { AsrModel: { } asr } &&
+                string.Equals(asr, SelectedModel?.Tag, StringComparison.OrdinalIgnoreCase))
+            {
+                ServerReady = true;
+                return true;
+            }
 
-        if (_serverHost.State == ServerState.Starting)
+            StatusText = "正在加载语音模型…";
+            ResultMeta = "切换服务配置";
+        }
+        else if (_serverHost.State == ServerState.Starting)
         {
             StatusText = "等待服务启动…";
             return await WaitForServerAsync(cancellationToken).ConfigureAwait(true);
         }
+        else
+        {
+            StatusText = "正在启动服务…";
+            ResultMeta = "启动服务中";
+        }
 
-        StatusText = "正在启动服务…";
-        ResultMeta = "启动服务中";
-
-        var settings = new ServeSettings
+        // Keep whatever else the server was doing (chat, embedding, port) and
+        // only add or replace the speech sidecar. StartAsync stops a running
+        // server first, which is the only way FLM can gain an ASR model.
+        var settings = (_serverHost.CurrentSettings ?? new ServeSettings()) with
         {
             AsrModel = SelectedModel?.Tag,
-            Port = _client.Options.Port,
-            Host = _client.Options.Host,
+            Port = _serverHost.CurrentSettings?.Port ?? _client.Options.Port,
+            Host = _serverHost.CurrentSettings?.Host ?? _client.Options.Host,
         };
 
         var started = await _serverHost.StartAsync(settings, cancellationToken).ConfigureAwait(true);

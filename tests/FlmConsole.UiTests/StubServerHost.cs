@@ -14,6 +14,8 @@ public sealed class StubServerHost : IFlmServerHost
 
     public IReadOnlyList<string> Arguments { get; private set; } = [];
 
+    public int StartCount { get; private set; }
+
     public ServeSettings? CurrentSettings { get; private set; }
 
     public event EventHandler<ServerState>? StateChanged;
@@ -26,10 +28,19 @@ public sealed class StubServerHost : IFlmServerHost
 
     public Task<bool> StartAsync(ServeSettings settings, CancellationToken cancellationToken = default)
     {
+        StartCount++;
         CurrentSettings = settings;
         Arguments = settings.ToArguments();
         SetState(ServerState.Running);
         return Task.FromResult(true);
+    }
+
+    /// <summary>Pretends a server is already running with these settings.</summary>
+    public void SeedRunning(ServeSettings settings)
+    {
+        CurrentSettings = settings;
+        Arguments = settings.ToArguments();
+        SetState(ServerState.Running);
     }
 
     public Task StopAsync(CancellationToken cancellationToken = default)
@@ -59,3 +70,4 @@ public sealed class StubSystemMetricsSampler : ISystemMetricsSampler
         NpuName: "test npu",
         NpuPercent: 2);
 }
+

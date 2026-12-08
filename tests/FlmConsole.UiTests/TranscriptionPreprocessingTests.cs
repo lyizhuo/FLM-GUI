@@ -21,6 +21,41 @@ public class TranscriptionPreprocessingTests
     private static string AacFixture => Path.Combine(AppContext.BaseDirectory, "Assets", "sample.m4a");
 
     [Fact]
+    public async Task Transcribe_ReloadsAChatOnlyServerWithTheSpeechModel()
+    {
+        var host = new StubServerHost();
+        host.SeedRunning(new ServeSettings { ChatModel = "qwen3:0.6b" });
+
+        var client = new RecordingClient();
+        var vm = CreateViewModel(client, new SilentNotifications(), host);
+        vm.SelectedModel = new FlmModel { Tag = "r2t2:1.7b", IsInstalled = true, IsSpeechRecognition = true };
+        vm.SetAudioFile(AacFixture);
+
+        await vm.TranscribeCommand.ExecuteAsync(null);
+
+        Assert.Equal("qwen3:0.6b", host.CurrentSettings?.ChatModel);
+        Assert.Equal("r2t2:1.7b", host.CurrentSettings?.AsrModel);
+        Assert.Single(client.Requests);
+    }
+
+    [Fact]
+    public async Task Transcribe_KeepsAServerThatAlreadyHasTheSpeechModel()
+    {
+        var host = new StubServerHost();
+        host.SeedRunning(new ServeSettings { AsrModel = "r2t2:1.7b" });
+
+        var client = new RecordingClient();
+        var vm = CreateViewModel(client, new SilentNotifications(), host);
+        vm.SelectedModel = new FlmModel { Tag = "r2t2:1.7b", IsInstalled = true, IsSpeechRecognition = true };
+        vm.SetAudioFile(AacFixture);
+
+        await vm.TranscribeCommand.ExecuteAsync(null);
+
+        Assert.Equal(0, host.StartCount);
+        Assert.Single(client.Requests);
+    }
+
+    [Fact]
     public async Task Transcribe_ConvertsUnsupportedFileThenUploadsIt()
     {
         var client = new RecordingClient();
@@ -320,4 +355,5 @@ public class TranscriptionPreprocessingTests
         }
     }
 }
+
 
