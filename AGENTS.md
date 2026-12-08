@@ -140,7 +140,7 @@ FLM-GUI/
 │
 └─ tests/
    ├─ FlmConsole.Tests/   92 个（含真实 flm.exe 集成测试、音频容器嗅探）
-   └─ FlmConsole.UiTests/ 69 个（VM 行为、窗口尺寸、托盘菜单、配色对比度、负载读数、音频转换 + 真实对话/转写 E2E）
+   └─ FlmConsole.UiTests/ 71 个（VM 行为、窗口尺寸、托盘菜单、配色对比度、负载读数、音频转换 + 真实对话/转写 E2E）
 ```
 
 ---
@@ -264,9 +264,9 @@ src/FlmConsole.App/bin/Debug/net10.0-windows/FlmConsole.exe --render-snapshots /
 ### 7.2 测试
 
 ```bash
-dotnet test FlmConsole.sln -m:1                 # 全部 161 个（92 Core + 69 UI）
+dotnet test FlmConsole.sln -m:1                 # 全部 163 个（92 Core + 71 UI）
 dotnet test tests/FlmConsole.Tests              # 92 个，含真实 flm.exe
-dotnet test tests/FlmConsole.UiTests            # 69 个，含真实对话/转写 E2E
+dotnet test tests/FlmConsole.UiTests            # 71 个，含真实对话/转写 E2E
 ```
 
 **必须串行，而且要跨项目串行**：
@@ -308,7 +308,7 @@ dotnet test tests/FlmConsole.UiTests
 - 设备接口降级（`/api/npu/status`：可用状态 + 活动请求）
 - 设置项不再是假开关：主题、ModelScope、启动检查更新、更新前停服务
 - Release 自包含包 `artifacts/FLM-Console-0.1.9-win-x64.zip`（74.7 MB exe）
-- 161 个测试全绿（含真实对话/流式转写 E2E、m4a→WAV 转换、Windows 负载采样）
+- 163 个测试全绿（含真实对话/流式转写 E2E、m4a→WAV 转换、Windows 负载采样）
 - 默认窗口 1100×720 DIP，按工作区收缩并记住上次大小
 - 语音转写可设置输出目录：导出直接写盘、重名自动编号；路径持久化
 - 模型库切页缓存 + 分批加载；loading/empty 占位；切回实测 27ms
@@ -374,6 +374,8 @@ dotnet test tests/FlmConsole.UiTests
 | 对比度回归 | `tests/FlmConsole.UiTests/PaletteContrastTests.cs`（≥4.5:1） |
 | 卡片自适应 | `App/Controls/AutoFillPanel.cs` |
 | 原型设计依据 | `RESEARCH.md`（完整接口调研） |
+
+
 
 
 
