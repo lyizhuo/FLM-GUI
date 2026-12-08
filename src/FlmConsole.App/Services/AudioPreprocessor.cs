@@ -166,6 +166,7 @@ public sealed class AudioPreprocessor : IAudioPreprocessor
                 var pcm = samples.ToWaveProvider16();
                 var duration = reader.TotalTime.TotalSeconds;
                 var buffer = new byte[Math.Max(4096, pcm.WaveFormat.AverageBytesPerSecond / 4)];
+                var lastReported = -1d;
 
                 using (var writer = new WaveFileWriter(partial, pcm.WaveFormat))
                 {
@@ -181,10 +182,17 @@ public sealed class AudioPreprocessor : IAudioPreprocessor
 
                         writer.Write(buffer, 0, read);
 
+                        // One percent steps: a full-length file would otherwise
+                        // post thousands of UI callbacks while converting.
                         if (progress is not null && duration > 0)
                         {
-                            progress.Report(Math.Clamp(
-                                reader.CurrentTime.TotalSeconds / duration, 0d, 1d));
+                            var fraction = Math.Clamp(
+                                reader.CurrentTime.TotalSeconds / duration, 0d, 1d);
+                            if (fraction - lastReported >= 0.01)
+                            {
+                                lastReported = fraction;
+                                progress.Report(fraction);
+                            }
                         }
                     }
                 }
