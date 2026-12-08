@@ -226,6 +226,10 @@ public partial class App : Application
         services.AddSingleton<IAppSettingsStore, AppSettingsStore>();
         services.AddSingleton<ITrayService, TrayService>();
 
+        // Unsupported audio (m4a/aac/wma) is converted through Media
+        // Foundation before upload; the converter is stateless.
+        services.AddSingleton<IAudioPreprocessor, AudioPreprocessor>();
+
         services.AddSingleton<IFlmLocator, FlmLocator>();
         services.AddSingleton<IFlmCli, FlmCli>();
 

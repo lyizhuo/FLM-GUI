@@ -27,6 +27,9 @@
 
   <ItemGroup>
     <None Update="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- A three-second AAC file, encoded once with the Windows encoder; it
+         exercises the Media Foundation path without needing a live server. -->
+    <None Update="Assets\sample.m4a" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>
