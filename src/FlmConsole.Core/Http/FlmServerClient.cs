@@ -80,12 +80,14 @@ public sealed class FlmServerClient(HttpClient http) : IFlmServerClient
 
     public FlmServerOptions Options => _options;
 
-    public void Reconfigure(FlmServerOptions options)
-    {
-        _options = options;
-        http.BaseAddress = options.BaseUri;
-        http.Timeout = options.Timeout;
-    }
+    /// <summary>
+    /// Points subsequent requests at a new host/port. HttpClient's BaseAddress
+    /// and Timeout are immutable after the first request, so requests use
+    /// absolute URIs built from <see cref="FlmServerOptions"/> instead.
+    /// </summary>
+    public void Reconfigure(FlmServerOptions options) => _options = options;
+
+    private Uri Endpoint(string path) => new(_options.BaseUri, path);
 
     /// <summary>
     /// Probes whether the server is reachable.
@@ -100,7 +102,7 @@ public sealed class FlmServerClient(HttpClient http) : IFlmServerClient
     {
         try
         {
-            using var response = await http.GetAsync("v1/version", cancellationToken).ConfigureAwait(false);
+            using var response = await http.GetAsync(Endpoint("v1/version"), cancellationToken).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
                 return new HealthStatus(false, null, (int)response.StatusCode);
@@ -121,7 +123,8 @@ public sealed class FlmServerClient(HttpClient http) : IFlmServerClient
     {
         try
         {
-            var dto = await http.GetFromJsonAsync<VersionDto>("v1/version", JsonOptions, cancellationToken).ConfigureAwait(false);
+            var dto = await http.GetFromJsonAsync<VersionDto>(
+                Endpoint("v1/version"), JsonOptions, cancellationToken).ConfigureAwait(false);
             return dto?.Version;
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
@@ -151,7 +154,8 @@ public sealed class FlmServerClient(HttpClient http) : IFlmServerClient
         var path = "v1/models";
         try
         {
-            var dto = await http.GetFromJsonAsync<ModelListDto>(path, JsonOptions, cancellationToken).ConfigureAwait(false);
+            var dto = await http.GetFromJsonAsync<ModelListDto>(
+                Endpoint(path), JsonOptions, cancellationToken).ConfigureAwait(false);
             return dto?.Data?.Select(MapModel).ToList() ?? [];
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
@@ -170,7 +174,8 @@ public sealed class FlmServerClient(HttpClient http) : IFlmServerClient
     {
         try
         {
-            using var rich = await http.GetAsync("v1/flm/devices", cancellationToken).ConfigureAwait(false);
+            using var rich = await http.GetAsync(
+                Endpoint("v1/flm/devices"), cancellationToken).ConfigureAwait(false);
             if (rich.IsSuccessStatusCode)
             {
                 var dto = await rich.Content.ReadFromJsonAsync<DevicesDto>(JsonOptions, cancellationToken)
@@ -186,8 +191,8 @@ public sealed class FlmServerClient(HttpClient http) : IFlmServerClient
             }
 
             // v1.0.14: no utilization endpoint, but NPU status is real.
-            var status = await http.GetFromJsonAsync<NpuStatusDto>("api/npu/status", JsonOptions, cancellationToken)
-                .ConfigureAwait(false);
+            var status = await http.GetFromJsonAsync<NpuStatusDto>(
+                Endpoint("api/npu/status"), JsonOptions, cancellationToken).ConfigureAwait(false);
             if (status is null)
             {
                 return null;
@@ -211,7 +216,8 @@ public sealed class FlmServerClient(HttpClient http) : IFlmServerClient
     {
         try
         {
-            var dto = await http.GetFromJsonAsync<PsDto>("api/ps", JsonOptions, cancellationToken).ConfigureAwait(false);
+            var dto = await http.GetFromJsonAsync<PsDto>(
+                Endpoint("api/ps"), JsonOptions, cancellationToken).ConfigureAwait(false);
             return dto?.Models?.Select(m => new LoadedModel(
                 m.Name ?? m.Model ?? "unknown",
                 m.Details?.Family,
@@ -361,7 +367,7 @@ public sealed class FlmServerClient(HttpClient http) : IFlmServerClient
         content.Headers.ContentType.Parameters.Add(
             new System.Net.Http.Headers.NameValueHeaderValue("boundary", boundary));
 
-        using var httpRequest = new HttpRequestMessage(HttpMethod.Post, "v1/audio/transcriptions")
+        using var httpRequest = new HttpRequestMessage(HttpMethod.Post, Endpoint("v1/audio/transcriptions"))
         {
             Content = content,
         };
@@ -464,7 +470,7 @@ public sealed class FlmServerClient(HttpClient http) : IFlmServerClient
     }
 
     private HttpRequestMessage BuildJsonRequest<T>(string path, T payload) =>
-        new(HttpMethod.Post, path)
+        new(HttpMethod.Post, Endpoint(path))
         {
             Content = JsonContent.Create(payload, options: JsonOptions),
         };

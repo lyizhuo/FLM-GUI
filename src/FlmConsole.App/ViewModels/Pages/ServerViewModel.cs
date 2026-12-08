@@ -25,6 +25,11 @@ public sealed partial class ServerViewModel : PageViewModel
     private readonly INotificationService _notifications;
     private readonly ILogger<ServerViewModel> _logger;
 
+    /// <summary>FLM's stdout is read on a worker thread; log lines must land
+    /// on the dispatcher before touching the bound collection.</summary>
+    private readonly System.Windows.Threading.Dispatcher _dispatcher =
+        System.Windows.Threading.Dispatcher.CurrentDispatcher;
+
     public ServerViewModel(
         IFlmServerHost host,
         IFlmServerClient client,
@@ -38,7 +43,7 @@ public sealed partial class ServerViewModel : PageViewModel
         _notifications = notifications;
         _logger = logger;
 
-        _host.LogReceived += (_, line) => AppendLog(line.Text);
+        _host.LogReceived += (_, line) => AppendLogFromAnyThread(line.Text);
         Endpoints = CreateEndpoints();
     }
 
@@ -350,6 +355,22 @@ public sealed partial class ServerViewModel : PageViewModel
 
         QueuedRequests = snapshot.QueuedRequests;
         AcceleratorBusy = snapshot.AcceleratorBusy;
+    }
+
+    private void AppendLogFromAnyThread(string line)
+    {
+        if (_dispatcher.HasShutdownStarted)
+        {
+            return;
+        }
+
+        if (!_dispatcher.CheckAccess())
+        {
+            _dispatcher.BeginInvoke(new Action(() => AppendLog(line)));
+            return;
+        }
+
+        AppendLog(line);
     }
 
     private void AppendLog(string line)

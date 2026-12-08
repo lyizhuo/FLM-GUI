@@ -53,6 +53,13 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private readonly DispatcherTimer _deviceTimer;
     private readonly CancellationTokenSource _lifetime = new();
 
+    /// <summary>
+    /// Server and download services raise events from worker threads. All
+    /// collections bound to the UI must be touched on this dispatcher; doing it
+    /// directly throws "CollectionView … different thread" and kills the app.
+    /// </summary>
+    private readonly Dispatcher _dispatcher = Dispatcher.CurrentDispatcher;
+
     public MainViewModel(
         IThemeService theme,
         INotificationService notifications,
@@ -371,6 +378,19 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     private void OnServerStateChanged(object? sender, ServerState state)
     {
+        if (_dispatcher.HasShutdownStarted)
+        {
+            return;
+        }
+
+        if (!_dispatcher.CheckAccess())
+        {
+            _dispatcher.BeginInvoke(
+                new Action(() => OnServerStateChanged(sender, state)),
+                DispatcherPriority.DataBind);
+            return;
+        }
+
         IsServerRunning = state == ServerState.Running;
         ServerStatusText = state switch
         {
@@ -404,6 +424,19 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     private void OnToastRaised(object? sender, ToastMessage message)
     {
+        if (_dispatcher.HasShutdownStarted)
+        {
+            return;
+        }
+
+        if (!_dispatcher.CheckAccess())
+        {
+            _dispatcher.BeginInvoke(
+                new Action(() => OnToastRaised(sender, message)),
+                DispatcherPriority.DataBind);
+            return;
+        }
+
         Toasts.Add(message);
 
         // Auto-dismiss after a few seconds; the newest messages are the useful ones.
@@ -418,6 +451,19 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     private void OnDownloadProgress(object? sender, DownloadProgress progress)
     {
+        if (_dispatcher.HasShutdownStarted)
+        {
+            return;
+        }
+
+        if (!_dispatcher.CheckAccess())
+        {
+            _dispatcher.BeginInvoke(
+                new Action(() => OnDownloadProgress(sender, progress)),
+                DispatcherPriority.DataBind);
+            return;
+        }
+
         Models.ApplyDownloadProgress(progress);
     }
 

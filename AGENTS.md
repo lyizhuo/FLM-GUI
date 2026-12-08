@@ -11,7 +11,7 @@
 - 上游：[ROCm/FastFlowLM](https://github.com/ROCm/FastFlowLM)
 - 本机已验证版本：**v1.0.14**
 - 平台：Windows 11（aie2p NPU）
-- 当前状态：**功能完成，已出 Release 包（0.1.6），尚未配置应用自更新源**
+- 当前状态：**功能完成，已出 Release 包（0.1.7），尚未配置应用自更新源**
 
 ---
 
@@ -111,7 +111,7 @@ FLM-GUI/
 ├─ packaging/README.txt  ← 发布包内说明（@VERSION@ 由脚本替换）
 │
 └─ tests/
-   ├─ FlmConsole.Tests/   62 个（含真实 flm.exe 集成测试）
+   ├─ FlmConsole.Tests/   63 个（含真实 flm.exe 集成测试）
    └─ FlmConsole.UiTests/ 51 个（VM 行为、窗口尺寸、托盘菜单、配色对比度、导出 + 真实对话/转写 E2E）
 ```
 
@@ -195,6 +195,17 @@ FLM-GUI/
 首批卡片出现前显示整页 loading，占位期间显示“正在载入 N/总数”。不要把
 `ApplyFilters` 改回一次性添加全部卡片。
 
+**线程规则**：`FlmServerHost.StateChanged`、`LogReceived`、`ModelDownloadService.ProgressChanged`
+都可能来自后台线程。任何 `ObservableCollection` / 绑定属性更新都必须先
+marshall 回 Dispatcher（`MainViewModel` 与 `ServerViewModel` 已做）。否则
+启动服务时会抛 `CollectionView 不支持从调度程序线程以外的线程对其 SourceCollection
+进行的更改`，整个进程直接崩。
+
+**HTTP 客户端**：`FlmServerClient` 的请求必须用**绝对 URI**（`Endpoint(...)`）。
+`HttpClient.BaseAddress` / `Timeout` 首次请求后不可再改；`Reconfigure(port)`
+只能改 `_options`。曾经在启动服务时改 `BaseAddress`，导致
+`This instance has already started one or more requests`，服务直接启动失败。
+
 ---
 
 ## 七、验证方式
@@ -215,8 +226,8 @@ src/FlmConsole.App/bin/Debug/net10.0-windows/FlmConsole.exe --render-snapshots /
 ### 7.2 测试
 
 ```bash
-dotnet test FlmConsole.sln -m:1                 # 全部 113 个（62 Core + 51 UI）
-dotnet test tests/FlmConsole.Tests              # 62 个，含真实 flm.exe
+dotnet test FlmConsole.sln -m:1                 # 全部 114 个（63 Core + 51 UI）
+dotnet test tests/FlmConsole.Tests              # 63 个，含真实 flm.exe
 dotnet test tests/FlmConsole.UiTests            # 51 个，含真实对话/转写 E2E
 ```
 
@@ -258,8 +269,8 @@ dotnet test tests/FlmConsole.UiTests
 - 真实 R2T2 流式转写 E2E（增量追加到最终文本）
 - 设备接口降级（`/api/npu/status`：可用状态 + 活动请求）
 - 设置项不再是假开关：主题、ModelScope、启动检查更新、更新前停服务
-- Release 自包含包 `artifacts/FLM-Console-0.1.6-win-x64.zip`（73.6 MB exe）
-- 113 个测试全绿（含真实对话/流式转写 E2E）
+- Release 自包含包 `artifacts/FLM-Console-0.1.7-win-x64.zip`（73.6 MB exe）
+- 114 个测试全绿（含真实对话/流式转写 E2E）
 - 默认窗口 1100×720 DIP，按工作区收缩并记住上次大小
 - 语音转写可设置输出目录：导出直接写盘、重名自动编号；路径持久化
 - 模型库切页缓存 + 分批加载；loading/empty 占位；切回实测 27ms
@@ -269,6 +280,8 @@ dotnet test tests/FlmConsole.UiTests
 - 深色控件层重做：输入框/按钮/边框与卡片分离；开关关闭态有独立轨道和
   浅色滑钮；托盘菜单、ToolTip、ProgressBar 使用主题色，不落回系统浅色
 - 首页启动槽位显式提供「不加载」选项，默认不预选；至少选一个模型才能启动
+- 修复启动服务闪退：后台状态事件统一 marshal 回 UI；HttpClient 改用绝对 URI，
+  端口重配不再改 BaseAddress；真实启动 qwen3:0.6b → 停止全流程已跑通
 
 ### 未完成
 1. **折叠侧栏的视觉未验收**（原因见 7.1 的警告；需要别的截图手段）
@@ -300,6 +313,8 @@ dotnet test tests/FlmConsole.UiTests
 |---|---|
 | FLM 输出解析 | `Core/Cli/AnsiLineSplitter.cs`（pull 进度靠它） |
 | 音频上传 | `Core/Http/FlmServerClient.cs` 的 `TranscribeAsync`（手写 multipart，别动） |
+| HTTP 端口重配 | `Core/Http/FlmServerClient.cs` 的 `Endpoint()` / `Reconfigure()`（绝对 URI） |
+| 后台事件 marshal | `App/ViewModels/MainViewModel.cs` 的 `_dispatcher` 分发 |
 | 模型类型判定 | `Core/Catalog/FlmModelParser.cs` |
 | serve 参数 | `Core/Server/FlmServerHost.cs` 的 `ServeSettings.ToArguments()` |
 | 页面卡顿 | `App/Services/ModelCatalog.cs` |
