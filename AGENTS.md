@@ -11,7 +11,7 @@
 - 上游：[ROCm/FastFlowLM](https://github.com/ROCm/FastFlowLM)
 - 本机已验证版本：**v1.0.14**
 - 平台：Windows 11（aie2p NPU）
-- 当前状态：**功能完成，已出 Release 包（0.1.13），尚未配置应用自更新源**
+- 当前状态：**功能完成，已出 Release 包（0.1.14），尚未配置应用自更新源**
 
 ---
 
@@ -330,7 +330,7 @@ dotnet test tests/FlmConsole.UiTests
 - 真实 R2T2 流式转写 E2E（增量追加到最终文本）
 - 设备接口降级（`/api/npu/status`：可用状态 + 活动请求）
 - 设置项不再是假开关：主题、ModelScope、启动检查更新、更新前停服务
-- Release 自包含包 `artifacts/FLM-Console-0.1.13-win-x64.zip`（74.7 MB exe）
+- Release 自包含包 `artifacts/FLM-Console-0.1.14-win-x64.zip`（74.7 MB exe）
 - 167 个测试全绿（含真实对话/流式转写 E2E、m4a→WAV 转换、Windows 负载采样）
 - 默认窗口 1100×720 DIP，按工作区收缩并记住上次大小
 - 语音转写可设置输出目录：导出直接写盘、重名自动编号；路径持久化
@@ -407,6 +407,7 @@ dotnet test tests/FlmConsole.UiTests
 | 对比度回归 | `tests/FlmConsole.UiTests/PaletteContrastTests.cs`（≥4.5:1） |
 | 卡片自适应 | `App/Controls/AutoFillPanel.cs` |
 | 原型设计依据 | `RESEARCH.md`（完整接口调研） |
+
 
 
 
