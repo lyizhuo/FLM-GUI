@@ -12,7 +12,7 @@
     <ApplicationIcon>Resources\app.ico</ApplicationIcon>
     <RootNamespace>FlmConsole.App</RootNamespace>
     <AssemblyName>FlmConsole</AssemblyName>
-    <Version>0.1.9</Version>
+    <Version>0.1.10</Version>
     <Product>FLM Console</Product>
     <Company>FLM Console</Company>
   </PropertyGroup>
@@ -44,3 +44,4 @@
   </ItemGroup>
 
 </Project>
+
