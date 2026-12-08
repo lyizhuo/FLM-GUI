@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Data;
 using System.Windows.Media;
+using System.Windows.Media.Effects;
 using FlmConsole.App.Services;
 using FlmConsole.Core.Models;
 
@@ -23,6 +24,21 @@ public sealed class InverseBoolToVisibilityConverter : IValueConverter
 
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         value is not Visibility.Visible;
+}
+
+/// <summary>
+/// Blurs the page behind the model-detail drawer, matching the prototype's
+/// scrim. False means no Effect at all, so idle pages keep their text crisp.
+/// </summary>
+public sealed class BoolToBlurEffectConverter : IValueConverter
+{
+    public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        value is true
+            ? new BlurEffect { Radius = 2.5, KernelType = KernelType.Gaussian }
+            : null;
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        false;
 }
 
 public sealed class NullToVisibilityConverter : IValueConverter

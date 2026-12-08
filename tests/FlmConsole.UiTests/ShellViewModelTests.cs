@@ -21,7 +21,7 @@ namespace FlmConsole.UiTests;
 /// </summary>
 public class ShellViewModelTests
 {
-    private static MainViewModel CreateShell()
+    private static MainViewModel CreateShell(IModelDownloadService? downloads = null)
     {
         var notifications = new QuietNotifications();
         var locator = new FlmLocator(NullLogger<FlmLocator>.Instance);
@@ -32,17 +32,18 @@ public class ShellViewModelTests
         {
             BaseAddress = new Uri("http://127.0.0.1:52625"),
         });
+        downloads ??= new NoDownloads();
 
         return new MainViewModel(
             new FixedTheme(),
             notifications,
             new NoServerHost(),
             client,
-            new NoDownloads(),
+            downloads,
             new TempPath(),
-            new OverviewViewModel(client, catalog, validation, new NoServerHost(), new TempPath(),
+            new OverviewViewModel(catalog, validation, new NoServerHost(), new TempPath(),
                 new NoUpdates(), NullLogger<OverviewViewModel>.Instance),
-            new ModelsViewModel(catalog, new NoDownloads(), client, new NoServerHost(), notifications, new TempPath(),
+            new ModelsViewModel(catalog, downloads, client, new NoServerHost(), notifications, new TempPath(),
                 new MemorySettings(), NullLogger<ModelsViewModel>.Instance),
             new TranscriptionViewModel(client, catalog, notifications, new MemorySettings(),
                 new AudioPreprocessor(), new StubServerHost(), NullLogger<TranscriptionViewModel>.Instance),
@@ -175,11 +176,11 @@ public class ShellViewModelTests
     }
 
     [Fact]
-    public void TopBarChip_TracksTranscriptionState()
+    public void TopBarActivity_TracksTranscriptionState()
     {
         var shell = CreateShell();
 
-        Assert.False(shell.IsTranscriptionChipVisible);
+        Assert.False(shell.IsTranscriptionActivityVisible);
 
         shell.Transcription.SelectedModel = new FlmModel
         {
@@ -190,18 +191,53 @@ public class ShellViewModelTests
         shell.Transcription.AudioFileName = "meeting.m4a";
         shell.Transcription.IsTranscribing = true;
 
-        Assert.True(shell.IsTranscriptionChipVisible);
-        Assert.Equal("转录中", shell.TranscriptionChipText);
-        Assert.False(shell.TranscriptionChipDone);
+        Assert.True(shell.IsTranscriptionActivityVisible);
+        Assert.Equal("正在转写", shell.TranscriptionActivityTitle);
+        Assert.True(shell.TranscriptionActivityRunning);
         Assert.Contains(shell.Overview.RecentActivity, line => line.Contains("转写开始"));
 
         shell.Transcription.StatusText = "完成";
         shell.Transcription.IsTranscribing = false;
 
-        Assert.True(shell.IsTranscriptionChipVisible);
-        Assert.Equal("转录完成", shell.TranscriptionChipText);
-        Assert.True(shell.TranscriptionChipDone);
+        Assert.True(shell.IsTranscriptionActivityVisible);
+        Assert.Equal("转写完成", shell.TranscriptionActivityTitle);
+        Assert.True(shell.TranscriptionActivityDone);
+        Assert.False(shell.TranscriptionActivityRunning);
         Assert.Contains(shell.Overview.RecentActivity, line => line.Contains("转写完成"));
+    }
+
+    [Fact]
+    public void TopBarActivity_TracksDownloadProgress()
+    {
+        var downloads = new RaisingDownloads();
+        var shell = CreateShell(downloads);
+        var progress = new DownloadProgress
+        {
+            Tag = "qwen3:4b",
+            Percent = 25,
+            BytesDownloaded = 1024L * 1024 * 1024,
+            BytesTotal = 4L * 1024 * 1024 * 1024,
+            State = DownloadState.Downloading,
+        };
+
+        downloads.Raise(progress);
+
+        Assert.True(shell.IsDownloadActivityVisible);
+        Assert.Equal("下载模型", shell.DownloadActivityTitle);
+        Assert.True(shell.DownloadActivityRunning);
+        Assert.Equal(25, shell.DownloadActivityPercent, 0);
+
+        downloads.Raise(progress with
+        {
+            Percent = 100,
+            BytesDownloaded = progress.BytesTotal,
+            State = DownloadState.Completed,
+        });
+
+        Assert.True(shell.IsDownloadActivityVisible);
+        Assert.Equal("下载完成", shell.DownloadActivityTitle);
+        Assert.True(shell.DownloadActivityDone);
+        Assert.False(shell.DownloadActivityRunning);
     }
 
     [Fact]
@@ -384,6 +420,31 @@ public class ShellViewModelTests
             add { }
             remove { }
         }
+
+        public Task<bool> DownloadAsync(string tag, bool useModelScope = false, bool force = false,
+            CancellationToken cancellationToken = default) => Task.FromResult(false);
+
+        public Task<long?> EstimateAsync(string tag, CancellationToken cancellationToken = default) =>
+            Task.FromResult<long?>(null);
+
+        public Task RemoveAsync(string tag, CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        public Task<bool> CheckAsync(string tag, CancellationToken cancellationToken = default) =>
+            Task.FromResult(false);
+
+        public void Cancel(string tag)
+        {
+        }
+    }
+
+    private sealed class RaisingDownloads : IModelDownloadService
+    {
+        public IReadOnlyDictionary<string, DownloadProgress> Active { get; } =
+            new Dictionary<string, DownloadProgress>();
+
+        public event EventHandler<DownloadProgress>? ProgressChanged;
+
+        public void Raise(DownloadProgress progress) => ProgressChanged?.Invoke(this, progress);
 
         public Task<bool> DownloadAsync(string tag, bool useModelScope = false, bool force = false,
             CancellationToken cancellationToken = default) => Task.FromResult(false);

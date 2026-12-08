@@ -37,6 +37,7 @@
             </DataTemplate>
 
             <converters:BoolToVisibilityConverter x:Key="BoolToVisibility" />
+            <converters:BoolToBlurEffectConverter x:Key="BoolToBlurEffect" />
             <converters:InverseBoolToVisibilityConverter x:Key="InverseBoolToVisibility" />
             <converters:NullToVisibilityConverter x:Key="NullToVisibility" />
             <converters:InverseBoolConverter x:Key="InverseBool" />

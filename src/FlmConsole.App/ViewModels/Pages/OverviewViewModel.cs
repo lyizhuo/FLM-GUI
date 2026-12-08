@@ -16,13 +16,10 @@ namespace FlmConsole.App.ViewModels.Pages;
 /// <summary>
 /// One model currently resident in the server.
 /// </summary>
-public sealed record LoadedModelRow(string Tag, string Role, string KindLabel, string Detail, bool IsBusy);
-
 /// <summary>
-/// The dashboard: hardware load, resident models, recent activity, versions.
+/// The dashboard: hardware load, recent activity, versions.
 /// </summary>
 public sealed partial class OverviewViewModel(
-    IFlmServerClient client,
     IModelCatalog catalog,
     INpuValidationCache validation,
     IFlmServerHost serverHost,
@@ -30,8 +27,6 @@ public sealed partial class OverviewViewModel(
     IUpdateService updates,
     ILogger<OverviewViewModel> logger) : PageViewModel
 {
-    public ObservableCollection<LoadedModelRow> LoadedModels { get; } = [];
-
     public ObservableCollection<string> RecentActivity { get; } = [];
 
     // ---------------------------------------------------------------- stats
@@ -156,7 +151,6 @@ public sealed partial class OverviewViewModel(
         // picked up here without spawning flm list again.
         await LoadModelsAsync(cancellationToken).ConfigureAwait(true);
         await LoadHardwareAsync(cancellationToken).ConfigureAwait(true);
-        await RefreshLoadedAsync(cancellationToken).ConfigureAwait(true);
     }
 
     [RelayCommand]
@@ -211,40 +205,6 @@ public sealed partial class OverviewViewModel(
         {
             PlatformSummary = report.Summary;
             NpuReady = report.Ready;
-        }
-
-        await RefreshLoadedAsync(cancellationToken).ConfigureAwait(true);
-    }
-
-    private async Task RefreshLoadedAsync(CancellationToken cancellationToken)
-    {
-        var running = await client.GetRunningModelsAsync(cancellationToken).ConfigureAwait(true);
-
-        LoadedModels.Clear();
-        foreach (var model in running)
-        {
-            // "model-faker" is FLM's placeholder for a server with no chat model
-            // loaded; showing it would read as a real resident model.
-            if (model.Name.StartsWith("model-faker", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            var kind = model.Family switch
-            {
-                "whisper-v3" or "r2t2" => "ASR",
-                "embed-gemma" => "EMB",
-                "d3" => "D3",
-                _ => "LLM",
-            };
-
-            var size = model.SizeBytes > 0 ? $" · {model.SizeBytes / 1_000_000_000d:0.0} GB" : string.Empty;
-            LoadedModels.Add(new LoadedModelRow(
-                model.Name,
-                kind,
-                kind,
-                $"{model.ParameterSize ?? "—"}{size}",
-                IsBusy: false));
         }
     }
 
@@ -360,11 +320,6 @@ public sealed partial class OverviewViewModel(
 
         ServerHealthy = state == ServerState.Running;
         ServerEndpoint = settings is null ? "—" : $"{settings.Host}:{settings.Port}";
-
-        if (state != ServerState.Running)
-        {
-            LoadedModels.Clear();
-        }
     }
 
     // ---------------------------------------------------------------- launcher

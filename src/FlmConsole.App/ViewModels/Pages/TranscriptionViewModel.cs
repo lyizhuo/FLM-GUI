@@ -168,6 +168,12 @@ public sealed partial class TranscriptionViewModel : PageViewModel
     /// <summary>Live stopwatch for the shell's transcription card; null when idle.</summary>
     public TimeSpan? TranscriptionElapsed => _transcriptionStopwatch?.Elapsed;
 
+    /// <summary>Segments received so far, for the shell's compact activity card.</summary>
+    public int ReceivedSegments => _receivedSegments;
+
+    /// <summary>True when the current request uses FLM's streaming ASR path.</summary>
+    public bool IsStreamOutput { get; private set; }
+
     /// <summary>
     /// Latest NPU load from the shell. Whole-file Whisper emits no progress
     /// events, so a moving NPU percentage is the honest sign that work is
@@ -367,6 +373,7 @@ public sealed partial class TranscriptionViewModel : PageViewModel
         PerformanceText = "—";
 
         var useStream = StreamEnabled && CanStream;
+        IsStreamOutput = useStream;
         ResultMeta = "准备中";
 
         _transcriptionCts = new CancellationTokenSource();
@@ -469,11 +476,6 @@ public sealed partial class TranscriptionViewModel : PageViewModel
             // A configured output directory means "save this for me"; an empty
             // one keeps the manual export behaviour.
             var savedPath = TryAutoSaveTranscript();
-            _notifications.Success(
-                "转写完成",
-                savedPath is null
-                    ? $"共 {Transcript.Length} 字符"
-                    : $"共 {Transcript.Length} 字符 · 已保存 {Path.GetFileName(savedPath)}");
 
             _logger.LogInformation(
                 "Transcription done: model={Model}, chars={Chars}, elapsed={Elapsed:0.0}s, saved={Saved}",

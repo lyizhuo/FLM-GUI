@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Linq;
 using System.Windows;
 using System.Collections.ObjectModel;
 using System.Windows.Threading;
@@ -200,32 +201,67 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty]
     private double _npuPercent;
 
-    /// <summary>
-    /// Top-bar chip text. A percentage when FLM reports one, otherwise the
-    /// availability word — never "0%" for an unknown reading.
-    /// </summary>
-    [ObservableProperty]
-    private string _npuChipText = "—";
+    // ---- top-bar realtime activity cards ----
+    //
+    // The old always-on NPU chip is gone. These two cards appear only while
+    // work is running and briefly after it finishes.
 
     [ObservableProperty]
-    private bool _isNpuAvailable;
-
-    // ---- top-bar transcription chip ----
+    private bool _isTranscriptionActivityVisible;
 
     [ObservableProperty]
-    private bool _isTranscriptionChipVisible;
+    private string _transcriptionActivityTitle = string.Empty;
 
     [ObservableProperty]
-    private string _transcriptionChipText = "转录中";
+    private string _transcriptionActivityDetail = string.Empty;
 
     [ObservableProperty]
-    private bool _transcriptionChipDone;
+    private string _transcriptionActivityTime = string.Empty;
 
     [ObservableProperty]
-    private bool _transcriptionChipFailed;
+    private bool _transcriptionActivityDone;
 
-    private DispatcherTimer? _chipTimer;
+    [ObservableProperty]
+    private bool _transcriptionActivityFailed;
+
+    [ObservableProperty]
+    private bool _transcriptionActivityRunning;
+
+    [ObservableProperty]
+    private double _transcriptionActivityPercent;
+
+    private DispatcherTimer? _transcriptionActivityTimer;
     private bool _lastTranscribing;
+
+    [ObservableProperty]
+    private bool _isDownloadActivityVisible;
+
+    [ObservableProperty]
+    private string _downloadActivityTitle = "下载模型";
+
+    [ObservableProperty]
+    private string _downloadActivityDetail = string.Empty;
+
+    [ObservableProperty]
+    private string _downloadActivityTime = string.Empty;
+
+    [ObservableProperty]
+    private double _downloadActivityPercent;
+
+    [ObservableProperty]
+    private bool _downloadActivityDone;
+
+    [ObservableProperty]
+    private bool _downloadActivityFailed;
+
+    [ObservableProperty]
+    private bool _downloadActivityRunning;
+
+    [ObservableProperty]
+    private bool _isDownloadActivityIndeterminate;
+
+    private DispatcherTimer? _downloadActivityTimer;
+    private readonly Dictionary<string, DownloadProgress> _activeDownloads = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Which reading the rail's performance card shows. Clicking the card
@@ -248,6 +284,14 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     /// <summary>True once real readings arrive; drives the sparkline colour.</summary>
     [ObservableProperty]
     private bool _hasPerfReadings;
+
+    /// <summary>
+    /// Bumped whenever the sparkline series changes. A MultiBinding on an
+    /// ObservableCollection does not observe item changes, so the curve would
+    /// stay empty without a scalar dependency.
+    /// </summary>
+    [ObservableProperty]
+    private int _perfRevision;
 
     /// <summary>
     /// Recent samples for the sparkline, 0-100. A plain array keeps the
@@ -336,6 +380,14 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private void ToggleTheme() => _theme.Toggle();
 
     [RelayCommand]
+    private async Task OpenTranscriptionActivityAsync() =>
+        await NavigateAsync(Navigation.FirstOrDefault(n => n.Key == "asr")).ConfigureAwait(true);
+
+    [RelayCommand]
+    private async Task OpenDownloadActivityAsync() =>
+        await NavigateAsync(Navigation.FirstOrDefault(n => n.Key == "models")).ConfigureAwait(true);
+
+    [RelayCommand]
     private void ToggleRail() => IsRailExpanded = !IsRailExpanded;
 
     [RelayCommand]
@@ -376,11 +428,6 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             ApplySystemMetrics(metrics);
             Overview.ApplySystemMetrics(metrics);
             Transcription.UpdateNpuLoad(metrics.NpuPercent);
-
-            IsNpuAvailable = metrics.NpuPresent;
-            NpuChipText = metrics.NpuPercent is { } percent
-                ? $"{percent:0}%"
-                : metrics.NpuPresent ? "可用" : "—";
 
             if (!IsServerRunning)
             {
@@ -543,13 +590,115 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         }
 
         Models.ApplyDownloadProgress(progress);
-        if (progress.State is DownloadState.Completed or DownloadState.Failed)
+        UpdateDownloadActivity(progress);
+
+        switch (progress.State)
         {
-            RecordActivity(progress.State == DownloadState.Completed
-                ? $"下载完成 · {progress.Tag}"
-                : $"下载失败 · {progress.Tag}");
+            case DownloadState.Completed:
+                RecordActivity($"下载完成 · {progress.Tag}");
+                break;
+            case DownloadState.Failed:
+                RecordActivity($"下载失败 · {progress.Tag}");
+                break;
+            case DownloadState.Cancelled:
+                RecordActivity($"下载已取消 · {progress.Tag}");
+                break;
         }
     }
+
+    private void UpdateDownloadActivity(DownloadProgress progress)
+    {
+        switch (progress.State)
+        {
+            case DownloadState.Preparing:
+            case DownloadState.Downloading:
+            case DownloadState.Verifying:
+                _activeDownloads[progress.Tag] = progress;
+                ShowDownloadRunning();
+                break;
+            case DownloadState.Completed:
+                _activeDownloads.Remove(progress.Tag);
+                if (_activeDownloads.Count > 0)
+                {
+                    ShowDownloadRunning();
+                }
+                else
+                {
+                    ShowDownloadFinished("下载完成", progress.Tag, done: true,
+                        hideAfter: TimeSpan.FromSeconds(6));
+                }
+
+                break;
+            case DownloadState.Failed:
+                _activeDownloads.Remove(progress.Tag);
+                ShowDownloadFinished("下载失败",
+                    progress.Message is { Length: > 0 } message ? Shorten(message, 60) : progress.Tag,
+                    done: false, hideAfter: TimeSpan.FromSeconds(8));
+                break;
+            case DownloadState.Cancelled:
+                _activeDownloads.Remove(progress.Tag);
+                ShowDownloadFinished("下载已取消", progress.Tag, done: false,
+                    hideAfter: TimeSpan.FromSeconds(5));
+                break;
+        }
+    }
+
+    private void ShowDownloadRunning()
+    {
+        if (_activeDownloads.Count == 0)
+        {
+            return;
+        }
+
+        _downloadActivityTimer?.Stop();
+        var items = _activeDownloads.Values;
+        var totalBytes = items.Sum(d => d.BytesTotal ?? 0);
+        var downloadedBytes = items.Sum(d => d.BytesDownloaded ?? 0);
+        var percent = totalBytes > 0
+            ? items.Sum(d => (d.Percent ?? 0) * (d.BytesTotal ?? 0)) / totalBytes
+            : items.Average(d => d.Percent ?? 0);
+        var first = items.First();
+        var count = _activeDownloads.Count;
+
+        IsDownloadActivityVisible = true;
+        DownloadActivityDone = false;
+        DownloadActivityFailed = false;
+        DownloadActivityRunning = true;
+        IsDownloadActivityIndeterminate = items.Any(d => d.Percent is null);
+        DownloadActivityPercent = Math.Clamp(percent, 0, 100);
+        DownloadActivityTitle = count > 1 ? $"下载 {count} 个模型" : "下载模型";
+        DownloadActivityTime = $"{percent:0}%";
+        DownloadActivityDetail = totalBytes > 0
+            ? $"{first.Tag}{(count > 1 ? " 等" : string.Empty)} · {FormatBytes(downloadedBytes)} / {FormatBytes(totalBytes)}"
+            : first.Tag;
+    }
+
+    private void ShowDownloadFinished(string title, string detail, bool done, TimeSpan hideAfter)
+    {
+        _downloadActivityTimer?.Stop();
+        IsDownloadActivityVisible = true;
+        DownloadActivityDone = done;
+        DownloadActivityFailed = !done;
+        DownloadActivityRunning = false;
+        IsDownloadActivityIndeterminate = false;
+        DownloadActivityPercent = done ? 100 : 0;
+        DownloadActivityTitle = title;
+        DownloadActivityDetail = detail;
+        DownloadActivityTime = string.Empty;
+
+        _downloadActivityTimer = new DispatcherTimer { Interval = hideAfter };
+        _downloadActivityTimer.Tick += (_, _) =>
+        {
+            _downloadActivityTimer.Stop();
+            IsDownloadActivityVisible = false;
+        };
+        _downloadActivityTimer.Start();
+    }
+
+    private static string FormatBytes(long bytes) =>
+        bytes >= 1024L * 1024 * 1024
+            ? $"{bytes / 1024d / 1024d / 1024d:0.0} GB"
+            : $"{bytes / 1024d / 1024d:0} MB";
 
     private void RecordServerState(ServerState state)
     {
@@ -603,21 +752,22 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     private void OnTranscriptionPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(TranscriptionViewModel.IsTranscribing) or nameof(TranscriptionViewModel.StatusText))
+        if (e.PropertyName is not (nameof(TranscriptionViewModel.IsTranscribing) or nameof(TranscriptionViewModel.StatusText)))
         {
-            UpdateTranscriptionChip();
+            return;
         }
-    }
 
-    private void UpdateTranscriptionChip()
-    {
         if (Transcription.IsTranscribing)
         {
             if (!_lastTranscribing)
             {
                 _lastTranscribing = true;
-                ShowTranscriptionChip("转录中", done: false, failed: false, hideAfter: null);
+                ShowTranscriptionActivity();
                 RecordActivity($"转写开始 · {Transcription.SelectedModel?.Tag} · {Transcription.AudioFileName}");
+            }
+            else
+            {
+                UpdateTranscriptionActivity();
             }
 
             return;
@@ -629,52 +779,92 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         }
 
         _lastTranscribing = false;
+        FinishTranscriptionActivity();
+    }
+
+    private void ShowTranscriptionActivity()
+    {
+        _transcriptionActivityTimer?.Stop();
+        IsTranscriptionActivityVisible = true;
+        TranscriptionActivityDone = false;
+        TranscriptionActivityFailed = false;
+        TranscriptionActivityRunning = true;
+        TranscriptionActivityPercent = 0;
+        UpdateTranscriptionActivity();
+    }
+
+    private void UpdateTranscriptionActivity()
+    {
+        var model = Transcription.SelectedModel?.Tag ?? "ASR";
+        TranscriptionActivityTitle = "正在转写";
+        TranscriptionActivityDetail = Transcription.IsStreamOutput
+            ? $"{model} · {Transcription.ReceivedSegments} 段"
+            : $"{model} · 整文件";
+        TranscriptionActivityTime = Transcription.TranscriptionElapsed is { } elapsed
+            ? $"{elapsed.TotalSeconds:0}s"
+            : string.Empty;
+    }
+
+    private void FinishTranscriptionActivity()
+    {
+        TranscriptionActivityRunning = false;
+        var elapsed = Transcription.TranscriptionElapsed is { } value
+            ? $"{value.TotalSeconds:0}s"
+            : string.Empty;
+
         switch (Transcription.StatusText)
         {
             case "完成":
-                ShowTranscriptionChip("转录完成", done: true, failed: false, hideAfter: TimeSpan.FromSeconds(8));
-                RecordActivity(Transcription.TranscriptionElapsed is { } elapsed
-                    ? $"转写完成 · {Transcription.Transcript.Length} 字符 · {elapsed.TotalSeconds:0}s"
+                TranscriptionActivityTitle = "转写完成";
+                TranscriptionActivityDetail = Transcription.ReceivedSegments > 0
+                    ? $"{Transcription.ReceivedSegments} 段 · {Transcription.Transcript.Length} 字符"
+                    : $"整文件 · {Transcription.Transcript.Length} 字符";
+                TranscriptionActivityTime = elapsed;
+                TranscriptionActivityDone = true;
+                TranscriptionActivityFailed = false;
+                TranscriptionActivityPercent = 100;
+                ScheduleTranscriptionActivityHide(TimeSpan.FromSeconds(8));
+                RecordActivity(Transcription.TranscriptionElapsed is { } spent
+                    ? $"转写完成 · {Transcription.Transcript.Length} 字符 · {spent.TotalSeconds:0}s"
                     : $"转写完成 · {Transcription.Transcript.Length} 字符");
                 break;
             case "失败" or "转换失败" or "启动失败":
-                ShowTranscriptionChip("转录失败", done: false, failed: true, hideAfter: TimeSpan.FromSeconds(8));
+                TranscriptionActivityTitle = "转写失败";
+                TranscriptionActivityDetail = "详情见日志";
+                TranscriptionActivityTime = string.Empty;
+                TranscriptionActivityDone = false;
+                TranscriptionActivityFailed = true;
+                TranscriptionActivityPercent = 0;
+                ScheduleTranscriptionActivityHide(TimeSpan.FromSeconds(8));
                 RecordActivity($"转写失败 · {Transcription.SelectedModel?.Tag}");
                 break;
             case "已取消":
-                HideTranscriptionChip();
+                HideTranscriptionActivity();
                 RecordActivity("转写已取消");
                 break;
             default:
-                HideTranscriptionChip();
+                HideTranscriptionActivity();
                 break;
         }
     }
 
-    private void ShowTranscriptionChip(string text, bool done, bool failed, TimeSpan? hideAfter)
+    private void ScheduleTranscriptionActivityHide(TimeSpan delay)
     {
-        _chipTimer?.Stop();
-        TranscriptionChipText = text;
-        TranscriptionChipDone = done;
-        TranscriptionChipFailed = failed;
-        IsTranscriptionChipVisible = true;
-
-        if (hideAfter is { } delay)
+        _transcriptionActivityTimer?.Stop();
+        _transcriptionActivityTimer = new DispatcherTimer { Interval = delay };
+        _transcriptionActivityTimer.Tick += (_, _) =>
         {
-            _chipTimer = new DispatcherTimer { Interval = delay };
-            _chipTimer.Tick += (_, _) =>
-            {
-                _chipTimer.Stop();
-                IsTranscriptionChipVisible = false;
-            };
-            _chipTimer.Start();
-        }
+            _transcriptionActivityTimer.Stop();
+            IsTranscriptionActivityVisible = false;
+        };
+        _transcriptionActivityTimer.Start();
     }
 
-    private void HideTranscriptionChip()
+    private void HideTranscriptionActivity()
     {
-        _chipTimer?.Stop();
-        IsTranscriptionChipVisible = false;
+        _transcriptionActivityTimer?.Stop();
+        IsTranscriptionActivityVisible = false;
+        TranscriptionActivityRunning = false;
     }
 
     private void RecordActivity(string line)
@@ -803,6 +993,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             PerfSub = _lastMetrics?.NpuName ?? "设备读数不可用";
             HasPerfReadings = false;
             PerfHistory.Clear();
+            PerfRevision++;
             return;
         }
 
@@ -812,6 +1003,8 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         {
             PerfHistory.Add(sample);
         }
+
+        PerfRevision++;
     }
 
 

@@ -34,6 +34,22 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OnTranscriptionActivityClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (DataContext is ViewModels.MainViewModel vm)
+        {
+            vm.OpenTranscriptionActivityCommand.Execute(null);
+        }
+    }
+
+    private void OnDownloadActivityClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (DataContext is ViewModels.MainViewModel vm)
+        {
+            vm.OpenDownloadActivityCommand.Execute(null);
+        }
+    }
+
     /// <summary>
     /// Keeps the edge radius off when maximised, so the window does not show
     /// rounded corners floating over the desktop.

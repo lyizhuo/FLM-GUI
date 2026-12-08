@@ -361,7 +361,6 @@ public sealed partial class ModelsViewModel : PageViewModel
             if (ok)
             {
                 card.JustInstalled = true;
-                _notifications.Success($"{card.Tag} 下载完成", "哈希校验通过，可以加载");
                 await LoadCatalogAsync(force: true).ConfigureAwait(true);
             }
             else

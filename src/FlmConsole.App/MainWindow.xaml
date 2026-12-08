@@ -356,6 +356,7 @@
                                         <Binding Path="PerfHistory" />
                                         <Binding Path="ActualWidth" ElementName="PerfSparkWidth" />
                                         <Binding Path="Height" ElementName="PerfSparkHost" />
+                                        <Binding Path="PerfRevision" />
                                     </MultiBinding>
                                 </Polyline.Points>
 
@@ -420,63 +421,254 @@
                     <StackPanel Orientation="Horizontal"
                                 HorizontalAlignment="Right"
                                 VerticalAlignment="Center">
-                        <Border Margin="0,0,10,0"
-                                Padding="9,4"
+                        <Border Width="214"
+                                Height="44"
+                                Margin="0,0,8,0"
                                 CornerRadius="10"
                                 BorderThickness="1"
                                 VerticalAlignment="Center"
-                                Visibility="{Binding IsTranscriptionChipVisible, Converter={StaticResource BoolToVisibility}}">
+                                Cursor="Hand"
+                                ClipToBounds="True"
+                                ToolTip="打开语音转写"
+                                MouseLeftButtonUp="OnTranscriptionActivityClick"
+                                Visibility="{Binding IsTranscriptionActivityVisible, Converter={StaticResource BoolToVisibility}}">
                             <Border.Style>
                                 <Style TargetType="Border">
                                     <Setter Property="Background" Value="{DynamicResource AmberBgBrush}" />
                                     <Setter Property="BorderBrush" Value="{DynamicResource AmberBorderBrush}" />
                                     <Style.Triggers>
-                                        <DataTrigger Binding="{Binding TranscriptionChipDone}" Value="True">
+                                        <DataTrigger Binding="{Binding TranscriptionActivityDone}" Value="True">
                                             <Setter Property="Background" Value="{DynamicResource GreenBgBrush}" />
                                             <Setter Property="BorderBrush" Value="{DynamicResource GreenBorderBrush}" />
                                         </DataTrigger>
-                                        <DataTrigger Binding="{Binding TranscriptionChipFailed}" Value="True">
+                                        <DataTrigger Binding="{Binding TranscriptionActivityFailed}" Value="True">
                                             <Setter Property="Background" Value="{DynamicResource RedBgBrush}" />
                                             <Setter Property="BorderBrush" Value="{DynamicResource RedBorderBrush}" />
                                         </DataTrigger>
                                     </Style.Triggers>
                                 </Style>
                             </Border.Style>
-                            <TextBlock Text="{Binding TranscriptionChipText}" FontSize="10" FontWeight="SemiBold">
-                                <TextBlock.Style>
-                                    <Style TargetType="TextBlock">
-                                        <Setter Property="Foreground" Value="{DynamicResource AmberBrush}" />
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding TranscriptionChipDone}" Value="True">
-                                                <Setter Property="Foreground" Value="{DynamicResource GreenBrush}" />
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding TranscriptionChipFailed}" Value="True">
-                                                <Setter Property="Foreground" Value="{DynamicResource RedBrush}" />
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </TextBlock.Style>
-                            </TextBlock>
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="*" />
+                                    <RowDefinition Height="2" />
+                                </Grid.RowDefinitions>
+
+                                <Grid Grid.Row="0" Margin="9,5,9,4">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <Border Width="22" Height="22"
+                                            CornerRadius="6"
+                                            Background="{DynamicResource BgElevatedBrush}"
+                                            VerticalAlignment="Center">
+                                        <TextBlock FontFamily="Segoe MDL2 Assets"
+                                                   FontSize="12"
+                                                   HorizontalAlignment="Center"
+                                                   VerticalAlignment="Center">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Text" Value="&#xE720;" />
+                                                    <Setter Property="Foreground" Value="{DynamicResource AmberBrush}" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding TranscriptionActivityDone}" Value="True">
+                                                            <Setter Property="Text" Value="&#xE73E;" />
+                                                            <Setter Property="Foreground" Value="{DynamicResource GreenBrush}" />
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding TranscriptionActivityFailed}" Value="True">
+                                                            <Setter Property="Text" Value="&#xE7BA;" />
+                                                            <Setter Property="Foreground" Value="{DynamicResource RedBrush}" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </Border>
+
+                                    <StackPanel Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center">
+                                        <Grid>
+                                            <TextBlock Text="{Binding TranscriptionActivityTitle}"
+                                                       FontSize="11.5"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource TextStrongBrush}"
+                                                       TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding TranscriptionActivityTime}"
+                                                       HorizontalAlignment="Right"
+                                                       FontFamily="{StaticResource MonoFont}"
+                                                       FontSize="10"
+                                                       Foreground="{DynamicResource TextMutedBrush}" />
+                                        </Grid>
+                                        <TextBlock Text="{Binding TranscriptionActivityDetail}"
+                                                   FontSize="10.5"
+                                                   Margin="0,1,0,0"
+                                                   TextTrimming="CharacterEllipsis">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Foreground" Value="{DynamicResource AmberBrush}" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding TranscriptionActivityDone}" Value="True">
+                                                            <Setter Property="Foreground" Value="{DynamicResource GreenBrush}" />
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding TranscriptionActivityFailed}" Value="True">
+                                                            <Setter Property="Foreground" Value="{DynamicResource RedBrush}" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </StackPanel>
+                                </Grid>
+
+                                <ProgressBar Grid.Row="1"
+                                             Height="2"
+                                             Margin="1,0,1,1"
+                                             Minimum="0"
+                                             Maximum="100"
+                                             Value="{Binding TranscriptionActivityPercent}"
+                                             IsIndeterminate="{Binding TranscriptionActivityRunning}"
+                                             Background="{DynamicResource BorderSoftBrush}">
+                                    <ProgressBar.Style>
+                                        <Style TargetType="ProgressBar">
+                                            <Setter Property="Foreground" Value="{DynamicResource AmberBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding TranscriptionActivityDone}" Value="True">
+                                                    <Setter Property="Foreground" Value="{DynamicResource GreenBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding TranscriptionActivityFailed}" Value="True">
+                                                    <Setter Property="Foreground" Value="{DynamicResource RedBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </ProgressBar.Style>
+                                </ProgressBar>
+                            </Grid>
                         </Border>
 
-                        <Border Style="{StaticResource PillBorder}"
-                                Background="{DynamicResource BgSubtleBrush}"
-                                BorderBrush="{DynamicResource BorderBrush}"
-                                Margin="0,0,10,0"
-                                Visibility="{Binding IsNpuAvailable, Converter={StaticResource BoolToVisibility}}">
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="NPU"
-                                           FontSize="10"
-                                           FontWeight="SemiBold"
-                                           VerticalAlignment="Center"
-                                           Foreground="{DynamicResource TextSoftBrush}" />
-                                <TextBlock Text="{Binding NpuChipText}"
-                                           FontSize="10.5"
-                                           FontWeight="SemiBold"
-                                           Margin="5,0,0,0"
-                                           VerticalAlignment="Center"
-                                           Foreground="{DynamicResource BlueBrush}" />
-                            </StackPanel>
+                        <Border Width="214"
+                                Height="44"
+                                Margin="0,0,8,0"
+                                CornerRadius="10"
+                                BorderThickness="1"
+                                VerticalAlignment="Center"
+                                Cursor="Hand"
+                                ClipToBounds="True"
+                                ToolTip="打开模型库"
+                                MouseLeftButtonUp="OnDownloadActivityClick"
+                                Visibility="{Binding IsDownloadActivityVisible, Converter={StaticResource BoolToVisibility}}">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Setter Property="Background" Value="{DynamicResource BlueBgBrush}" />
+                                    <Setter Property="BorderBrush" Value="{DynamicResource BlueBorderBrush}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding DownloadActivityDone}" Value="True">
+                                            <Setter Property="Background" Value="{DynamicResource GreenBgBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource GreenBorderBrush}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding DownloadActivityFailed}" Value="True">
+                                            <Setter Property="Background" Value="{DynamicResource RedBgBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource RedBorderBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="*" />
+                                    <RowDefinition Height="2" />
+                                </Grid.RowDefinitions>
+
+                                <Grid Grid.Row="0" Margin="9,5,9,4">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <Border Width="22" Height="22"
+                                            CornerRadius="6"
+                                            Background="{DynamicResource BgElevatedBrush}"
+                                            VerticalAlignment="Center">
+                                        <TextBlock FontFamily="Segoe MDL2 Assets"
+                                                   FontSize="12"
+                                                   HorizontalAlignment="Center"
+                                                   VerticalAlignment="Center">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Text" Value="&#xE896;" />
+                                                    <Setter Property="Foreground" Value="{DynamicResource BlueBrush}" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding DownloadActivityDone}" Value="True">
+                                                            <Setter Property="Text" Value="&#xE73E;" />
+                                                            <Setter Property="Foreground" Value="{DynamicResource GreenBrush}" />
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding DownloadActivityFailed}" Value="True">
+                                                            <Setter Property="Text" Value="&#xE7BA;" />
+                                                            <Setter Property="Foreground" Value="{DynamicResource RedBrush}" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </Border>
+
+                                    <StackPanel Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center">
+                                        <Grid>
+                                            <TextBlock Text="{Binding DownloadActivityTitle}"
+                                                       FontSize="11.5"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource TextStrongBrush}"
+                                                       TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding DownloadActivityTime}"
+                                                       HorizontalAlignment="Right"
+                                                       FontFamily="{StaticResource MonoFont}"
+                                                       FontSize="10"
+                                                       Foreground="{DynamicResource TextMutedBrush}" />
+                                        </Grid>
+                                        <TextBlock Text="{Binding DownloadActivityDetail}"
+                                                   FontSize="10.5"
+                                                   Margin="0,1,0,0"
+                                                   TextTrimming="CharacterEllipsis">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Foreground" Value="{DynamicResource BlueBrush}" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding DownloadActivityDone}" Value="True">
+                                                            <Setter Property="Foreground" Value="{DynamicResource GreenBrush}" />
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding DownloadActivityFailed}" Value="True">
+                                                            <Setter Property="Foreground" Value="{DynamicResource RedBrush}" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </StackPanel>
+                                </Grid>
+
+                                <ProgressBar Grid.Row="1"
+                                             Height="2"
+                                             Margin="1,0,1,1"
+                                             Minimum="0"
+                                             Maximum="100"
+                                             Value="{Binding DownloadActivityPercent}"
+                                             IsIndeterminate="{Binding IsDownloadActivityIndeterminate}"
+                                             Background="{DynamicResource BorderSoftBrush}">
+                                    <ProgressBar.Style>
+                                        <Style TargetType="ProgressBar">
+                                            <Setter Property="Foreground" Value="{DynamicResource BlueBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding DownloadActivityDone}" Value="True">
+                                                    <Setter Property="Foreground" Value="{DynamicResource GreenBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding DownloadActivityFailed}" Value="True">
+                                                    <Setter Property="Foreground" Value="{DynamicResource RedBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </ProgressBar.Style>
+                                </ProgressBar>
+                            </Grid>
                         </Border>
 
                         <Button Style="{StaticResource IconButton}"

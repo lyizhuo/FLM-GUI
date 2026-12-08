@@ -263,7 +263,8 @@
         <Border Grid.Row="0"
                 Style="{StaticResource Card}"
                 Margin="22,18,22,10"
-                Padding="12,10">
+                Padding="12,10"
+                Effect="{Binding IsDetailOpen, Converter={StaticResource BoolToBlurEffect}}">
             <StackPanel>
                 <Grid>
                     <Grid.ColumnDefinitions>
@@ -485,7 +486,8 @@
         </Border>
 
         <!-- ============================================ result count -->
-        <Grid Grid.Row="1" Margin="24,2,24,8">
+        <Grid Grid.Row="1" Margin="24,2,24,8"
+              Effect="{Binding IsDetailOpen, Converter={StaticResource BoolToBlurEffect}}">
             <TextBlock Text="{Binding ResultSummary}" Style="{StaticResource EyebrowText}" />
             <TextBlock Text="点击卡片查看详情"
                        HorizontalAlignment="Right"
@@ -493,7 +495,8 @@
         </Grid>
 
         <!-- ============================================ grid -->
-        <Grid Grid.Row="2">
+        <Grid Grid.Row="2"
+              Effect="{Binding IsDetailOpen, Converter={StaticResource BoolToBlurEffect}}">
             <ScrollViewer VerticalScrollBarVisibility="Auto" Style="{StaticResource SlimScrollViewer}">
                 <ItemsControl ItemsSource="{Binding VisibleModels}"
                               ItemTemplate="{StaticResource ModelCardTemplate}"
