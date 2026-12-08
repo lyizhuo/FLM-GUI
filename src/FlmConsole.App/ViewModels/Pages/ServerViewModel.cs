@@ -381,6 +381,33 @@ public sealed partial class ServerViewModel : PageViewModel
         {
             LogLines.RemoveAt(0);
         }
+
+        // Keep model lifecycle lines in the durable log. The per-second
+        // /api/npu/status requests stay in the in-memory view only, so they do
+        // not bury "Transforming audio to text" or a load error.
+        if (IsModelActivity(line))
+        {
+            _logger.LogInformation("serve: {Line}", line.Trim());
+        }
+    }
+
+    private static bool IsModelActivity(string line)
+    {
+        if (string.IsNullOrWhiteSpace(line) ||
+            line.Contains("/api/npu/status", StringComparison.Ordinal) ||
+            line.Contains("/v1/version", StringComparison.Ordinal) ||
+            line.Contains("/api/ps", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        return line.Contains("Transforming audio", StringComparison.OrdinalIgnoreCase) ||
+               line.Contains("Length of audio", StringComparison.OrdinalIgnoreCase) ||
+               line.Contains("Loading model", StringComparison.OrdinalIgnoreCase) ||
+               line.Contains("No asr model", StringComparison.OrdinalIgnoreCase) ||
+               line.Contains("Error", StringComparison.OrdinalIgnoreCase) ||
+               line.Contains("Warning", StringComparison.OrdinalIgnoreCase) ||
+               line.Contains("failed", StringComparison.OrdinalIgnoreCase);
     }
 
     private ServeSettings BuildSettings() => new()

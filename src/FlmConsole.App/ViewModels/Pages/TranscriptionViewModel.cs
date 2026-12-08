@@ -55,6 +55,8 @@ public sealed partial class TranscriptionViewModel : PageViewModel
     private Stopwatch? _transcriptionStopwatch;
     private DispatcherTimer? _elapsedTimer;
     private int _receivedSegments;
+    private double? _npuPercent;
+    private int _lastLoggedMinute;
 
     public TranscriptionViewModel(
         IFlmServerClient client,
@@ -165,6 +167,13 @@ public sealed partial class TranscriptionViewModel : PageViewModel
 
     /// <summary>Live stopwatch for the shell's transcription card; null when idle.</summary>
     public TimeSpan? TranscriptionElapsed => _transcriptionStopwatch?.Elapsed;
+
+    /// <summary>
+    /// Latest NPU load from the shell. Whole-file Whisper emits no progress
+    /// events, so a moving NPU percentage is the honest sign that work is
+    /// actually happening.
+    /// </summary>
+    public void UpdateNpuLoad(double? percent) => _npuPercent = percent;
 
     // ---------------------------------------------------------------- lifecycle
 
@@ -364,6 +373,7 @@ public sealed partial class TranscriptionViewModel : PageViewModel
         _transcriptionStopwatch = Stopwatch.StartNew();
         var buffer = new System.Text.StringBuilder();
         _receivedSegments = 0;
+        _lastLoggedMinute = -1;
 
         _logger.LogInformation(
             "Transcription start: model={Model}, file={File}, size={SizeMb:0.0} MB",
@@ -643,9 +653,21 @@ public sealed partial class TranscriptionViewModel : PageViewModel
         }
 
         var seconds = _transcriptionStopwatch.Elapsed.TotalSeconds;
+        var load = _npuPercent is { } npu ? $" · NPU {npu:0}%" : string.Empty;
         StatusText = streaming
-            ? $"流式转写中… {_receivedSegments} 段 · {seconds:0}s"
-            : $"转写中… {seconds:0}s";
+            ? $"流式转写中… {_receivedSegments} 段 · {seconds:0}s{load}"
+            : $"转写中… {seconds:0}s{load}";
+
+        // One durable line per minute: enough to prove the model is still
+        // working when a long Whisper job has no other output.
+        var minute = (int)(seconds / 60);
+        if (minute > _lastLoggedMinute)
+        {
+            _lastLoggedMinute = minute;
+            _logger.LogInformation(
+                "Transcription still running: model={Model}, {Minutes} min, NPU={Npu}",
+                SelectedModel?.Tag, minute, _npuPercent);
+        }
     }
 
     /// <summary>Writes the finished transcript to the configured directory.</summary>

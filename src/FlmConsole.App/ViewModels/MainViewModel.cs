@@ -359,6 +359,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
                 Transcription.SelectedModel?.Tag,
                 Transcription.TranscriptionElapsed,
                 Transcription.StatusText);
+            Transcription.UpdateNpuLoad(metrics.NpuPercent);
 
             IsNpuAvailable = metrics.NpuPresent;
             NpuChipText = metrics.NpuPercent is { } percent
@@ -366,6 +367,15 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
                 : metrics.NpuPresent ? "可用" : "—";
 
             if (!IsServerRunning)
+            {
+                _lastSnapshot = null;
+                Overview.ApplyDeviceSnapshot(null);
+                return;
+            }
+
+            // A transcription owns the NPU; /api/npu/status polling only adds
+            // one request log line every two seconds and tells us nothing new.
+            if (Transcription.IsTranscribing)
             {
                 _lastSnapshot = null;
                 Overview.ApplyDeviceSnapshot(null);
