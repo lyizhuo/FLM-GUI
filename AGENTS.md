@@ -140,7 +140,7 @@ FLM-GUI/
 │
 └─ tests/
    ├─ FlmConsole.Tests/   93 个（含真实 flm.exe 集成测试、音频容器嗅探）
-   └─ FlmConsole.UiTests/ 73 个（VM 行为、窗口尺寸、托盘菜单、配色对比度、负载读数、音频转换 + 真实对话/转写 E2E）
+   └─ FlmConsole.UiTests/ 74 个（VM 行为、窗口尺寸、托盘菜单、配色对比度、负载读数、音频转换 + 真实对话/转写 E2E）
 ```
 
 ---
@@ -155,16 +155,25 @@ FLM-GUI/
   点击循环 NPU → iGPU → CPU → 内存；服务停着也照常显示
 - FLM 服务只补充「活动请求 / 队列」这类只有它知道的信息，不要用假 0% 顶替
   缺失读数；拿不到就显示「—」或「可用」
-- 顶栏 NPU chip 旁是转录状态 chip（不是首页卡片）：运行中琥珀色「转录中」，
-  完成绿色「转录完成」8 秒后消失，失败红色「转录失败」；空闲时 Collapsed
-- 总览不再显示「已加载到 NPU」卡片；「最近活动」记录真实事件（应用启动、服务状态、
-  模型加载、转写开始/完成/失败、下载完成/失败），不要再放每秒轮询
-- 侧栏底部只放紧凑 chip，不放完整监控 —— 232px 太窄画不了曲线
+- 顶栏**不放 NPU chip**。右上角是实时任务通知：左边转写卡（琥珀色），右边下载卡
+  （蓝色）；完成后变绿并在 6–8 秒后消失，失败变红；空闲时两个卡都 Collapsed，
+  只剩主题按钮。点卡片跳到对应页面。
+- 转写卡：`正在转写`（模型 + 段数/整文件 + 已用时）、`转写完成`（段数 · 字符 · 用时）、
+  `转写失败`（详情见日志）；不在这里显示 NPU 百分比。
+- 下载卡：单模型显示 tag + 已下载/总字节 + 百分比；多个下载合并为
+  `下载 N 个模型` 并显示总进度。完成/失败/取消都有独立状态。
+- 任务成功 toast 不再弹（顶栏卡已经表达）；错误 toast 保留。
+- 总览不再显示「已加载到 NPU」卡片，也不再请求 `/api/ps` 来填它；
+  「最近活动」记录真实事件（应用启动、服务状态、模型加载、转写开始/完成/失败、
+  下载完成/失败/取消），不要再放每秒轮询
+- 侧栏性能卡的曲线：`PerfHistory` 是 `ObservableCollection`，MultiBinding 不会
+  因集合项变化重算，必须靠 `PerfRevision` 标量每次更新触发；不要再写死固定曲线
 
 ### 模型库
 - 卡片宽度**自适应**（`AutoFillPanel`，CSS `repeat(auto-fill, minmax(288px,1fr))` 语义）
 - **所有类型按钮统一**：未装 → `下载` + `详情`；已装 → `加载` + `详情`。不要给某类型特殊按钮
 - 分组可切：按功能 / 按厂商
+- 详情抽屉打开时，底层工具栏/筛选/卡片区加 `BlurEffect`（2.5px），抽屉与 scrim 本身不模糊
 
 ### 语音转写
 - **不要加顶部说明横幅**（用户明确要求删掉，页面自己能表达清楚）
@@ -278,9 +287,9 @@ src/FlmConsole.App/bin/Debug/net10.0-windows/FlmConsole.exe --render-snapshots /
 ### 7.2 测试
 
 ```bash
-dotnet test FlmConsole.sln -m:1                 # 全部 166 个（93 Core + 73 UI）
+dotnet test FlmConsole.sln -m:1                 # 全部 167 个（93 Core + 74 UI）
 dotnet test tests/FlmConsole.Tests              # 93 个，含真实 flm.exe
-dotnet test tests/FlmConsole.UiTests            # 73 个，含真实对话/转写 E2E
+dotnet test tests/FlmConsole.UiTests            # 74 个，含真实对话/转写 E2E
 ```
 
 **必须串行，而且要跨项目串行**：
@@ -322,7 +331,7 @@ dotnet test tests/FlmConsole.UiTests
 - 设备接口降级（`/api/npu/status`：可用状态 + 活动请求）
 - 设置项不再是假开关：主题、ModelScope、启动检查更新、更新前停服务
 - Release 自包含包 `artifacts/FLM-Console-0.1.13-win-x64.zip`（74.7 MB exe）
-- 166 个测试全绿（含真实对话/流式转写 E2E、m4a→WAV 转换、Windows 负载采样）
+- 167 个测试全绿（含真实对话/流式转写 E2E、m4a→WAV 转换、Windows 负载采样）
 - 默认窗口 1100×720 DIP，按工作区收缩并记住上次大小
 - 语音转写可设置输出目录：导出直接写盘、重名自动编号；路径持久化
 - 模型库切页缓存 + 分批加载；loading/empty 占位；切回实测 27ms
@@ -340,8 +349,12 @@ dotnet test tests/FlmConsole.UiTests
 - 长音频转写不再被 10 分钟 HTTP 超时误杀；用户取消与请求中断分开显示
 - 长任务可观测：状态带 NPU 负载，日志每分钟一行进度、模型生命周期行落盘，
   转写期间不再刷 `/api/npu/status`
-- 转录状态 chip 在顶栏 NPU 旁；总览移除已加载模型卡；最近活动接真实事件；
+- 顶栏 NPU chip 删除，改为转写/下载实时任务卡；下载进度支持多任务合并；
+  任务成功 toast 去重
+- 总览移除已加载模型卡及对应 `/api/ps` 请求；最近活动接真实事件；
   服务日志过滤设备轮询
+- 侧栏性能曲线修复：`PerfRevision` 触发原先不会响应集合项变化的 MultiBinding
+- 模型详情抽屉打开时，底层页面应用 BlurEffect
 - 负载读数接入 Windows：DXCore + PDH 读 NPU/iGPU，`GetSystemTimes` 读 CPU，
   `GlobalMemoryStatusEx` 读内存；2 秒后台采样，不依赖 FLM 版本
 - 转换临时文件可配置目录、可开启保留；存储页显示占用并支持立即清理
@@ -394,6 +407,7 @@ dotnet test tests/FlmConsole.UiTests
 | 对比度回归 | `tests/FlmConsole.UiTests/PaletteContrastTests.cs`（≥4.5:1） |
 | 卡片自适应 | `App/Controls/AutoFillPanel.cs` |
 | 原型设计依据 | `RESEARCH.md`（完整接口调研） |
+
 
 
 
