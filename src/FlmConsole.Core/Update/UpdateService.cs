@@ -54,12 +54,64 @@ public interface IUpdateService
 
 public sealed record UpdateInstallResult(bool Success, string Message);
 
+/// <summary>
+/// Starts the downloaded MSI with its requested elevation and returns the
+/// installer's exit code. Separated so the update flow can be tested without
+/// launching a real installer.
+/// </summary>
+public interface IInstallerLauncher
+{
+    Task<int> RunAsync(string msiPath, CancellationToken cancellationToken = default);
+}
+
+/// <summary>
+/// Runs the FLM per-machine MSI through the standard UAC consent flow.
+/// </summary>
+public sealed class MsiInstallerLauncher : IInstallerLauncher
+{
+    public async Task<int> RunAsync(string msiPath, CancellationToken cancellationToken = default)
+    {
+        var psi = CreateStartInfo(msiPath);
+
+        using var process = System.Diagnostics.Process.Start(psi);
+        if (process is null)
+        {
+            return -1;
+        }
+
+        await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+        return process.ExitCode;
+    }
+
+    /// <summary>
+    /// The FLM MSI is per-machine. Without the runas verb msiexec runs at
+    /// medium integrity; because silent installs suppress their own UAC
+    /// prompt, RemoveExistingProducts fails with 1603/1730.
+    /// </summary>
+    internal static System.Diagnostics.ProcessStartInfo CreateStartInfo(string msiPath)
+    {
+        var psi = new System.Diagnostics.ProcessStartInfo
+        {
+            FileName = "msiexec.exe",
+            UseShellExecute = true,
+            Verb = "runas",
+        };
+        psi.ArgumentList.Add("/i");
+        psi.ArgumentList.Add(msiPath);
+        psi.ArgumentList.Add("/qn");
+        psi.ArgumentList.Add("/norestart");
+        return psi;
+    }
+}
+
 public sealed class UpdateService(
     IFlmCli cli,
     HttpClient http,
-    ILogger<UpdateService> logger) : IUpdateService
+    ILogger<UpdateService> logger,
+    IInstallerLauncher? installer = null) : IUpdateService
 {
     private const string ReleasesApi = "https://api.github.com/repos/ROCm/FastFlowLM/releases/latest";
+    private readonly IInstallerLauncher _installer = installer ?? new MsiInstallerLauncher();
 
     public async Task<string?> GetInstalledVersionAsync(CancellationToken cancellationToken = default)
     {
@@ -176,9 +228,12 @@ public sealed class UpdateService(
                 }
             }
 
-            // /i with /qn is a silent per-machine install; msiexec returns 0 on
-            // success and 3010 when a reboot is needed.
-            var exit = await RunMsiAsync(msiPath, cancellationToken).ConfigureAwait(false);
+            // The FLM MSI is a per-machine package. Running msiexec directly
+            // from a non-elevated process makes it fail with 1603/1730 during
+            // RemoveExistingProducts; Windows Installer deliberately suppresses
+            // the UAC prompt for silent installs. Use the runas verb so Windows
+            // shows the standard elevation prompt before msiexec starts.
+            var exit = await _installer.RunAsync(msiPath, cancellationToken).ConfigureAwait(false);
 
             if (exit is 0 or 3010)
             {
@@ -186,7 +241,23 @@ public sealed class UpdateService(
                 return new UpdateInstallResult(true, exit == 3010 ? "安装完成，需要重启系统。" : "安装完成。");
             }
 
-            return new UpdateInstallResult(false, $"安装程序返回代码 {exit}（可能需要管理员权限）。");
+            logger.LogWarning("Installer finished with code {Code}", exit);
+            var message = exit switch
+            {
+                1602 => "已取消管理员授权，FLM Core 未更新。",
+                1603 => "安装失败：需要管理员权限。请允许 Windows 弹出的管理员授权后重试。",
+                1614 or 1615 => "安装失败：Windows Installer 正在准备更新，请稍后重试。",
+                1638 => "安装失败：系统中已有更高版本的 FLM。",
+                1642 => "安装失败：该 FLM 版本不受当前 Windows Installer 支持。",
+                _ => $"安装程序返回代码 {exit}。",
+            };
+            return new UpdateInstallResult(false, message);
+        }
+        catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
+        {
+            // ERROR_CANCELLED: the user dismissed the UAC consent dialog.
+            logger.LogInformation("The user cancelled the installer elevation prompt");
+            return new UpdateInstallResult(false, "已取消管理员授权，FLM Core 未更新。");
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or TaskCanceledException)
         {
@@ -207,29 +278,6 @@ public sealed class UpdateService(
                 // A locked temp file is harmless.
             }
         }
-    }
-
-    private static async Task<int> RunMsiAsync(string msiPath, CancellationToken cancellationToken)
-    {
-        var psi = new System.Diagnostics.ProcessStartInfo
-        {
-            FileName = "msiexec.exe",
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        };
-        psi.ArgumentList.Add("/i");
-        psi.ArgumentList.Add(msiPath);
-        psi.ArgumentList.Add("/qn");
-        psi.ArgumentList.Add("/norestart");
-
-        using var process = System.Diagnostics.Process.Start(psi);
-        if (process is null)
-        {
-            return -1;
-        }
-
-        await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
-        return process.ExitCode;
     }
 
     /// <summary>

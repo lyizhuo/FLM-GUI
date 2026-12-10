@@ -51,7 +51,7 @@ public class ShellViewModelTests
             new ServerViewModel(new NoServerHost(), client, catalog, notifications, NullLogger<ServerViewModel>.Instance),
             new StorageViewModel(new TempPath(), cli, catalog, validation, notifications,
                 new MemorySettings(), NullLogger<StorageViewModel>.Instance),
-            new SettingsViewModel(new NoUpdates(), new FixedTheme(), notifications, cli,
+            new SettingsViewModel(new NoUpdates(), locator, new FixedTheme(), notifications, cli,
                 new NoServerHost(), new MemorySettings(), validation, NullLogger<SettingsViewModel>.Instance),
             new StubSystemMetricsSampler(),
             NullLogger<MainViewModel>.Instance);
@@ -134,7 +134,7 @@ public class ShellViewModelTests
         var locator = new FlmLocator(NullLogger<FlmLocator>.Instance);
         var cli = new FlmCli(locator, NullLogger<FlmCli>.Instance);
         var validation = new NpuValidationCache(cli, NullLogger<NpuValidationCache>.Instance);
-        var vm = new SettingsViewModel(new NoUpdates(), new FixedTheme(), new QuietNotifications(), cli,
+        var vm = new SettingsViewModel(new NoUpdates(), locator, new FixedTheme(), new QuietNotifications(), cli,
             new NoServerHost(), store, validation, NullLogger<SettingsViewModel>.Instance);
 
         // Off by default in the fresh store, so flipping it must be visible there.

@@ -16,6 +16,7 @@ namespace FlmConsole.App.ViewModels.Pages;
 public sealed partial class SettingsViewModel : PageViewModel
 {
     private readonly IUpdateService _updates;
+    private readonly IFlmLocator _locator;
     private readonly IThemeService _theme;
     private readonly INotificationService _notifications;
     private readonly IFlmCli _cli;
@@ -35,6 +36,7 @@ public sealed partial class SettingsViewModel : PageViewModel
 
     public SettingsViewModel(
         IUpdateService updates,
+        IFlmLocator locator,
         IThemeService theme,
         INotificationService notifications,
         IFlmCli cli,
@@ -44,6 +46,7 @@ public sealed partial class SettingsViewModel : PageViewModel
         ILogger<SettingsViewModel> logger)
     {
         _updates = updates;
+        _locator = locator;
         _theme = theme;
         _notifications = notifications;
         _cli = cli;
@@ -257,6 +260,13 @@ public sealed partial class SettingsViewModel : PageViewModel
                 _notifications.Success("FLM Core 已更新", result.Message);
                 UpdateStatusText = result.Message;
                 HasUpdate = false;
+
+                // The installer replaced flm.exe in place. The locator caches
+                // the path, and the version label would otherwise still show
+                // the version that was just replaced.
+                _locator.Refresh();
+                var installed = await _updates.GetInstalledVersionAsync().ConfigureAwait(true);
+                InstalledVersion = installed is null ? "未检测到" : $"v{installed}";
             }
             else
             {

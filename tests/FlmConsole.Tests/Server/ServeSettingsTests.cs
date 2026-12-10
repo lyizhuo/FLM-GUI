@@ -1,4 +1,5 @@
 using FlmConsole.Core.Server;
+using FlmConsole.Core.Cli;
 using FlmConsole.Core.Update;
 
 namespace FlmConsole.Tests.Server;
@@ -136,5 +137,103 @@ public class VersionComparisonTests
         var result = Math.Sign(UpdateService.CompareVersions(left, right));
 
         Assert.Equal(expectedSign, result);
+    }
+}
+
+public class UpdateInstallTests
+{
+    [Fact]
+    public void ElevatedInstaller_UsesRunAsForThePerMachineMsi()
+    {
+        // The FLM MSI is per-machine. Without the runas verb msiexec runs at
+        // medium integrity and silently fails with 1603/1730.
+        var psi = MsiInstallerLauncher.CreateStartInfo(@"C:\Temp\flm-1.0.15.msi");
+
+        Assert.True(psi.UseShellExecute);
+        Assert.Equal("runas", psi.Verb);
+        Assert.Equal("msiexec.exe", psi.FileName);
+        Assert.Equal(["/i", @"C:\Temp\flm-1.0.15.msi", "/qn", "/norestart"], psi.ArgumentList);
+    }
+
+    [Fact]
+    public async Task InstallAsync_NeverReportsSuccessWhenTheInstallerIsCancelled()
+    {
+        using var handler = new StubMsiHandler();
+        var fake = new FakeLauncher(new System.ComponentModel.Win32Exception(1223));
+        var service = new UpdateService(
+            new NoCli(), new HttpClient(handler), NullLogger<UpdateService>.Instance, fake);
+
+        var result = await service.InstallAsync(new FlmRelease
+        {
+            Version = "1.0.15",
+            WindowsInstallerUrl = "https://example.invalid/flm-setup.msi",
+        });
+
+        Assert.False(result.Success);
+        Assert.Contains("取消", result.Message);
+        Assert.True(fake.Called);
+    }
+
+    [Fact]
+    public async Task InstallAsync_MapsInstaller1603ToAnActionableMessage()
+    {
+        using var handler = new StubMsiHandler();
+        var fake = new FakeLauncher(1603);
+        var service = new UpdateService(
+            new NoCli(), new HttpClient(handler), NullLogger<UpdateService>.Instance, fake);
+
+        var result = await service.InstallAsync(new FlmRelease
+        {
+            Version = "1.0.15",
+            WindowsInstallerUrl = "https://example.invalid/flm-setup.msi",
+        });
+
+        Assert.False(result.Success);
+        Assert.Contains("管理员", result.Message);
+        Assert.DoesNotContain("1603", result.Message);
+        Assert.True(fake.Called);
+    }
+
+    private sealed class FakeLauncher : IInstallerLauncher
+    {
+        private readonly int? _exitCode;
+        private readonly Exception? _error;
+
+        public FakeLauncher(int exitCode) => _exitCode = exitCode;
+
+        public FakeLauncher(Exception error) => _error = error;
+
+        public bool Called { get; private set; }
+
+        public Task<int> RunAsync(string msiPath, CancellationToken cancellationToken = default)
+        {
+            Called = true;
+            return _error is null ? Task.FromResult(_exitCode!.Value) : Task.FromException<int>(_error);
+        }
+    }
+
+    private sealed class StubMsiHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent([0x4D, 0x53, 0x49]),
+            });
+    }
+
+    private sealed class NoCli : IFlmCli
+    {
+        public Task<FlmProcessResult> RunAsync(
+            IReadOnlyList<string> arguments,
+            TimeSpan? timeout = null,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new FlmProcessResult(1, string.Empty, "not installed"));
+
+        public IFlmProcess Start(
+            IReadOnlyList<string> arguments,
+            IReadOnlyDictionary<string, string>? environment = null) =>
+            throw new InvalidOperationException();
     }
 }
