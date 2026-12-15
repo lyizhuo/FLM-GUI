@@ -1,4 +1,4 @@
-FLM Console @VERSION@
+FLM GUI @VERSION@
 =====================
 
 FastFlowLM 的 Windows 图形界面。模型下载、服务启动、对话、语音转写都在
@@ -15,7 +15,7 @@ FastFlowLM 的 Windows 图形界面。模型下载、服务启动、对话、语
 
 启动
 ----
-双击 FlmConsole.exe。不需要安装 .NET 运行时：这个包是自包含的。
+双击 FlmGui.exe。不需要安装 .NET 运行时：这个包是自包含的。
 
 首次使用
 --------
@@ -25,7 +25,7 @@ FastFlowLM 的 Windows 图形界面。模型下载、服务启动、对话、语
 
 数据位置
 --------
-- 应用设置：%LOCALAPPDATA%\FlmConsole\settings.json
+- 应用设置：%LOCALAPPDATA%\FlmGui\settings.json
 - 模型：由 FLM 决定，通常是 %USERPROFILE%\.flm\models
 
 说明

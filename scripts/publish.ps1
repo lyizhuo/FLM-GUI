@@ -15,7 +15,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 $Root = Split-Path -Parent $PSScriptRoot
-$Project = Join-Path $Root "src\FlmConsole.App\FlmConsole.App.csproj"
+$Project = Join-Path $Root "src\FlmGui.App\FlmGui.App.csproj"
 $Artifacts = Join-Path $Root "artifacts"
 
 Push-Location $Root
@@ -47,7 +47,7 @@ try {
         throw "无法从 csproj 读取 <Version>。"
     }
 
-    $name = "FLM-Console-$version-$Runtime"
+    $name = "FLM-GUI-$version-$Runtime"
     $output = Join-Path $Artifacts $name
     if (Test-Path $output) {
         Remove-Item -Recurse -Force $output
@@ -80,14 +80,14 @@ try {
             Set-Content (Join-Path $output "README.txt") -Encoding UTF8
     }
 
-    $license = Join-Path $Root "src\FlmConsole.App\Resources\Fonts\Inter-LICENSE.txt"
+    $license = Join-Path $Root "src\FlmGui.App\Resources\Fonts\Inter-LICENSE.txt"
     if (Test-Path $license) {
         Copy-Item $license (Join-Path $output "Inter-LICENSE.txt")
     }
 
-    $exe = Join-Path $output "FlmConsole.exe"
+    $exe = Join-Path $output "FlmGui.exe"
     if (-not (Test-Path $exe)) {
-        throw "发布目录里没有 FlmConsole.exe。"
+        throw "发布目录里没有 FlmGui.exe。"
     }
 
     $sizeMb = (Get-Item $exe).Length / 1MB

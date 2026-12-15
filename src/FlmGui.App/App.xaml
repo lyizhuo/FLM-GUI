@@ -1,0 +1,55 @@
+<Application x:Class="FlmGui.App.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:converters="clr-namespace:FlmGui.App.Converters"
+             xmlns:vm="clr-namespace:FlmGui.App.ViewModels.Pages"
+             xmlns:views="clr-namespace:FlmGui.App.Views.Pages">
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <!-- The palette is index 0 so ThemeService can swap it in place. -->
+                <ResourceDictionary Source="Theme/Palette.Light.xaml" />
+                <ResourceDictionary Source="Theme/Styles.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+
+            <!-- Page view templates, shared by the shell window and the
+                 off-screen snapshot renderer. -->
+            <DataTemplate DataType="{x:Type vm:OverviewViewModel}">
+                <views:OverviewView />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:ModelsViewModel}">
+                <views:ModelsView />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:TranscriptionViewModel}">
+                <views:TranscriptionView />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:TranslationViewModel}">
+                <views:TranslationView />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:ChatViewModel}">
+                <views:ChatView />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:ServerViewModel}">
+                <views:ServerView />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:StorageViewModel}">
+                <views:StorageView />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:SettingsViewModel}">
+                <views:SettingsView />
+            </DataTemplate>
+
+            <converters:BoolToVisibilityConverter x:Key="BoolToVisibility" />
+            <converters:BoolToBlurEffectConverter x:Key="BoolToBlurEffect" />
+            <converters:InverseBoolToVisibilityConverter x:Key="InverseBoolToVisibility" />
+            <converters:NullToVisibilityConverter x:Key="NullToVisibility" />
+            <converters:InverseBoolConverter x:Key="InverseBool" />
+            <converters:StringNotEmptyToVisibilityConverter x:Key="StringNotEmptyToVisibility" />
+            <converters:ZeroToVisibilityConverter x:Key="ZeroToVisibility" />
+            <converters:KindToBadgeTextConverter x:Key="KindToBadgeText" />
+            <converters:RatioToWidthConverter x:Key="RatioToWidth" />
+            <converters:EqualityToBoolConverter x:Key="EqualityToBool" />
+            <converters:SamplesToPointsConverter x:Key="SamplesToPoints" />
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>

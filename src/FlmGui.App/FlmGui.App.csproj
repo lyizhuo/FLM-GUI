@@ -1,0 +1,50 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Resources\app.ico</ApplicationIcon>
+    <RootNamespace>FlmGui.App</RootNamespace>
+    <AssemblyName>FlmGui</AssemblyName>
+    <Version>0.1.21</Version>
+    <Product>FLM GUI</Product>
+    <Company>FLM GUI</Company>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
+    <PackageReference Include="Hardcodet.NotifyIcon.Wpf" Version="2.0.1" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Debug" Version="10.0.0" />
+    <PackageReference Include="NAudio" Version="3.3.0" />
+    <PackageReference Include="Vanara.PInvoke.DXCore" Version="5.0.8" />
+    <PackageReference Include="Vanara.PInvoke.Pdh" Version="5.0.8" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\FlmGui.Core\FlmGui.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Inter is bundled rather than assumed installed: it is the typeface the
+         Magpie shell uses, and WPF needs a font file in the app to be sure of
+         getting it. Licensed under the SIL OFL; see Resources/Fonts. -->
+    <Resource Include="Resources\Fonts\Inter-Regular.ttf" />
+    <Resource Include="Resources\Fonts\Inter-Medium.ttf" />
+    <Resource Include="Resources\Fonts\Inter-SemiBold.ttf" />
+    <Resource Include="Resources\Fonts\Inter-Bold.ttf" />
+    <Resource Include="Resources\app.ico" />
+  </ItemGroup>
+
+</Project>
+
+
+
+
