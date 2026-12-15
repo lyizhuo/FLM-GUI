@@ -1,6 +1,7 @@
 using System.IO;
 using System.Net.Http;
 using System.Windows;
+using System.Windows.Threading;
 using FlmConsole.App.Services;
 using FlmConsole.App.Theme;
 using FlmConsole.App.ViewModels;
@@ -22,6 +23,23 @@ public partial class App : Application
 
     protected override async void OnStartup(StartupEventArgs e)
     {
+        // A failing command (a timeout, a missing flm.exe, an unexpected
+        // response) must never take the whole process down. Log it and show a
+        // toast instead of showing Windows' crash dialog.
+        DispatcherUnhandledException += OnDispatcherUnhandledException;
+        AppDomain.CurrentDomain.UnhandledException += (_, args) =>
+        {
+            if (args.ExceptionObject is Exception ex)
+            {
+                LogUnhandled(ex);
+            }
+        };
+        TaskScheduler.UnobservedTaskException += (_, args) =>
+        {
+            LogUnhandled(args.Exception);
+            args.SetObserved();
+        };
+
         base.OnStartup(e);
 
         var services = new ServiceCollection();
@@ -82,6 +100,10 @@ public partial class App : Application
         // Closing fires even when minimize-to-tray cancels it; storing the
         // size there means a later tray exit has a valid value to keep.
         window.Closing += (_, _) => SaveWindowSize(window);
+
+        // A Windows logoff/shutdown must close the window even when
+        // minimize-to-tray is on; otherwise Closing would cancel it.
+        SessionEnding += (_, _) => _isShuttingDown = true;
         window.Show();
 
         // Opt-in background check; it must not delay first paint or fail the
@@ -119,6 +141,51 @@ public partial class App : Application
 
     /// <summary>Set once a real shutdown begins so Closing stops hiding.</summary>
     private bool _isShuttingDown;
+
+    private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
+    {
+        LogUnhandled(e.Exception);
+        try
+        {
+            _services?.GetService<INotificationService>()?.Error("发生未处理的错误", e.Exception.Message);
+        }
+        catch (Exception)
+        {
+            // Reporting must never throw again.
+        }
+
+        // The shell keeps running; the affected operation has already failed.
+        e.Handled = true;
+    }
+
+    private void LogUnhandled(Exception exception)
+    {
+        try
+        {
+            var logger = _services?.GetService<ILogger<App>>();
+            if (logger is not null)
+            {
+                logger.LogError(exception, "Unhandled exception");
+                return;
+            }
+        }
+        catch (Exception)
+        {
+            // Fall through to the file append below.
+        }
+
+        try
+        {
+            Directory.CreateDirectory(AppLog.Directory);
+            File.AppendAllText(
+                AppLog.FilePath,
+                $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} [ERR] Unhandled: {exception}{Environment.NewLine}");
+        }
+        catch (Exception)
+        {
+            // Logging must never take the app down.
+        }
+    }
 
     /// <summary>
     /// Stores the normal (not maximized) window size so the next launch can
@@ -271,6 +338,7 @@ public partial class App : Application
         services.AddSingleton<OverviewViewModel>();
         services.AddSingleton<ModelsViewModel>();
         services.AddSingleton<TranscriptionViewModel>();
+        services.AddSingleton<TranslationViewModel>();
         services.AddSingleton<ChatViewModel>();
         services.AddSingleton<ServerViewModel>();
         services.AddSingleton<StorageViewModel>();
@@ -293,35 +361,69 @@ public partial class App : Application
         },
     };
 
-    protected override async void OnExit(ExitEventArgs e)
+    protected override void OnExit(ExitEventArgs e)
     {
-        if (MainWindow is { } window)
+        _isShuttingDown = true;
+        try
         {
-            SaveWindowSize(window);
-        }
-
-        if (_services is not null)
-        {
-            // Stop the child process before the app exits; a server left running
-            // would keep the NPU busy for the next launch.
-            var main = _services.GetService<MainViewModel>();
-            if (main is not null)
+            if (MainWindow is { } window)
             {
-                await main.DisposeAsync().ConfigureAwait(false);
+                SaveWindowSize(window);
             }
 
-            _isShuttingDown = true;
-
-            if (_services.GetService<ITrayService>() is { } tray)
+            if (_services is not null)
             {
-                // The tray owns a generated icon; release it on the way out.
-                (tray as IDisposable)?.Dispose();
+                var logger = _services.GetService<ILogger<App>>();
+
+                // Release the tray icon on the UI thread before any blocking
+                // shutdown wait.
+                if (_services.GetService<ITrayService>() is { } tray)
+                {
+                    try
+                    {
+                        (tray as IDisposable)?.Dispose();
+                    }
+                    catch (Exception ex)
+                    {
+                        logger?.LogWarning(ex, "Could not dispose the tray icon");
+                    }
+                }
+
+                // Stop the child process before the app exits; a server left
+                // running would keep the NPU busy for the next launch. OnExit
+                // is called on the UI thread while the dispatcher is winding
+                // down, so an async void handler would return at the first
+                // await and let the process exit before the cleanup finished.
+                // All awaits inside these calls use ConfigureAwait(false), so
+                // blocking here cannot deadlock the UI thread.
+                try
+                {
+                    var main = _services.GetService<MainViewModel>();
+                    if (main is not null)
+                    {
+                        main.DisposeAsync().AsTask().GetAwaiter().GetResult();
+                    }
+                }
+                catch (Exception ex)
+                {
+                    logger?.LogError(ex, "Failed to stop the server while exiting");
+                }
+
+                try
+                {
+                    _services.DisposeAsync().AsTask().GetAwaiter().GetResult();
+                }
+                catch (Exception ex)
+                {
+                    logger?.LogError(ex, "Failed to dispose services while exiting");
+                }
+
+                _services = null;
             }
-
-            await _services.DisposeAsync().ConfigureAwait(false);
-            _services = null;
         }
-
-        base.OnExit(e);
+        finally
+        {
+            base.OnExit(e);
+        }
     }
 }

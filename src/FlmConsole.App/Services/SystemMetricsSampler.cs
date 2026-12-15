@@ -70,6 +70,7 @@ public sealed class SystemMetricsSampler : ISystemMetricsSampler, IDisposable
     private DateTime _pdhRetryAt;
     private bool _adaptersLoaded;
     private bool _pdhFailed;
+    private bool _disposed;
 
     private object? _factoryObject;
     private AdapterInfo? _gpu;
@@ -87,8 +88,23 @@ public sealed class SystemMetricsSampler : ISystemMetricsSampler, IDisposable
     {
         lock (_gate)
         {
-            EnsureAdapters();
-            var engineUsage = ReadEngineUsage();
+            if (_disposed)
+            {
+                return SystemMetrics.Empty;
+            }
+
+            // GPU/NPU discovery is optional: a broken or missing DXCore/PDH must
+            // never stop CPU and memory from being reported.
+            Dictionary<(uint High, uint Low), double>? engineUsage = null;
+            try
+            {
+                EnsureAdapters();
+                engineUsage = ReadEngineUsage();
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                engineUsage = null;
+            }
 
             double? npu = null;
             double? gpu = null;
@@ -117,10 +133,25 @@ public sealed class SystemMetricsSampler : ISystemMetricsSampler, IDisposable
     {
         lock (_gate)
         {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
             _counter?.Dispose();
             _query?.Dispose();
             _counter = null;
             _query = null;
+
+            // Drop the DXCore factory so the native adapter objects can go away;
+            // a finalizer would release them eventually, but the sampler is a
+            // process-wide singleton and explicit release keeps shutdown tidy.
+            var factory = _factoryObject;
+            _factoryObject = null;
+            ReleaseCom(factory);
+            _gpu = null;
+            _npu = null;
         }
     }
 
@@ -171,6 +202,15 @@ public sealed class SystemMetricsSampler : ISystemMetricsSampler, IDisposable
             _npu = FindHardwareAdapter(factory, NpuAttribute);
             _adaptersLoaded = _gpu is not null || _npu is not null;
         }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
+        {
+            // DXCore is not present at all (older Windows / restricted image).
+            // Retrying every minute cannot help, so stop trying and keep the
+            // other metrics working.
+            _gpu = null;
+            _npu = null;
+            _adaptersLoaded = true;
+        }
         catch (Exception ex) when (ex is COMException or InvalidCastException or PlatformNotSupportedException)
         {
             _gpu = null;
@@ -187,54 +227,85 @@ public sealed class SystemMetricsSampler : ISystemMetricsSampler, IDisposable
             return null;
         }
 
-        var list = (DXCore.IDXCoreAdapterList)listObject;
-        for (var index = 0u; index < list.GetAdapterCount(); index++)
+        try
         {
-            var adapterGuid = AdapterIid;
-            var adapterObject = (object?)null;
-            if (list.GetAdapter(index, in adapterGuid, out adapterObject).Failed || adapterObject is null)
+            var list = (DXCore.IDXCoreAdapterList)listObject;
+            for (var index = 0u; index < list.GetAdapterCount(); index++)
             {
-                continue;
-            }
-
-            var adapter = (DXCore.IDXCoreAdapter)adapterObject;
-            if (DXCore.GetProperty(adapter, DXCore.DXCoreAdapterProperty.IsHardware, out bool hardware).Failed ||
-                !hardware)
-            {
-                continue;
-            }
-
-            if (DXCore.GetProperty(adapter, DXCore.DXCoreAdapterProperty.InstanceLuid, out LUID luid).Failed)
-            {
-                continue;
-            }
-
-            adapter.GetPropertySize(DXCore.DXCoreAdapterProperty.DriverDescription, out var size);
-            if (size == 0 || size > 4096)
-            {
-                continue;
-            }
-
-            var buffer = Marshal.AllocHGlobal((int)size);
-            string name;
-            try
-            {
-                if (adapter.GetProperty(DXCore.DXCoreAdapterProperty.DriverDescription, size, buffer).Failed)
+                var adapterGuid = AdapterIid;
+                var adapterObject = (object?)null;
+                if (list.GetAdapter(index, in adapterGuid, out adapterObject).Failed || adapterObject is null)
                 {
                     continue;
                 }
 
-                name = Marshal.PtrToStringUTF8(buffer) ?? string.Empty;
-            }
-            finally
-            {
-                Marshal.FreeHGlobal(buffer);
+                try
+                {
+                    var adapter = (DXCore.IDXCoreAdapter)adapterObject;
+                    if (DXCore.GetProperty(adapter, DXCore.DXCoreAdapterProperty.IsHardware, out bool hardware).Failed ||
+                        !hardware)
+                    {
+                        continue;
+                    }
+
+                    if (DXCore.GetProperty(adapter, DXCore.DXCoreAdapterProperty.InstanceLuid, out LUID luid).Failed)
+                    {
+                        continue;
+                    }
+
+                    adapter.GetPropertySize(DXCore.DXCoreAdapterProperty.DriverDescription, out var size);
+                    if (size == 0 || size > 4096)
+                    {
+                        continue;
+                    }
+
+                    var buffer = Marshal.AllocHGlobal((int)size);
+                    string name;
+                    try
+                    {
+                        if (adapter.GetProperty(DXCore.DXCoreAdapterProperty.DriverDescription, size, buffer).Failed)
+                        {
+                            continue;
+                        }
+
+                        name = Marshal.PtrToStringUTF8(buffer) ?? string.Empty;
+                    }
+                    finally
+                    {
+                        Marshal.FreeHGlobal(buffer);
+                    }
+
+                    return new AdapterInfo((uint)luid.HighPart, luid.LowPart, name.Trim());
+                }
+                finally
+                {
+                    ReleaseCom(adapterObject);
+                }
             }
 
-            return new AdapterInfo((uint)luid.HighPart, luid.LowPart, name.Trim());
+            return null;
+        }
+        finally
+        {
+            ReleaseCom(listObject);
+        }
+    }
+
+    private static void ReleaseCom(object? value)
+    {
+        if (value is null || !Marshal.IsComObject(value))
+        {
+            return;
         }
 
-        return null;
+        try
+        {
+            Marshal.FinalReleaseComObject(value);
+        }
+        catch (Exception ex) when (ex is COMException or InvalidComObjectException or ArgumentException)
+        {
+            // Already released or not a usable COM object; GC will finish it.
+        }
     }
 
     // ------------------------------------------------------------ WDDM counters
@@ -277,7 +348,9 @@ public sealed class SystemMetricsSampler : ISystemMetricsSampler, IDisposable
                 }
 
                 _perEngine.Clear();
-                var itemSize = IntPtr.Size + 16; // LPWSTR + PDH_FMT_COUNTERVALUE
+                // LPWSTR + PDH_FMT_COUNTERVALUE. Correct for x64/arm64 (the
+                // published targets): on x86 the struct is padded differently.
+                var itemSize = IntPtr.Size + 16;
                 for (var index = 0u; index < count; index++)
                 {
                     var item = buffer + (int)(index * itemSize);
@@ -463,5 +536,4 @@ public sealed class SystemMetricsSampler : ISystemMetricsSampler, IDisposable
 
     private sealed record AdapterInfo(uint High, uint Low, string Name);
 }
-
 

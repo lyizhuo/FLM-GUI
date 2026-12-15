@@ -135,6 +135,51 @@ public class FlmModelParserTests
     {
         Assert.Empty(FlmModelParser.ParseList("""{"models": []}"""));
     }
+
+    [Fact]
+    public void ParseList_TrailingLogLinesAfterJson_StillParses()
+    {
+        var withTrailing = LoadRealPayload() + "\n[FLM] update check timed out\n";
+
+        var models = FlmModelParser.ParseList(withTrailing);
+
+        Assert.Equal(78, models.Count);
+    }
+
+    [Fact]
+    public void ParseList_WarningWithBracesAroundJson_StillParses()
+    {
+        var payload = "[FLM] Warning: {\"x\":1} ignored\n" + LoadRealPayload() + "\n[FLM] done\n";
+
+        var models = FlmModelParser.ParseList(payload);
+
+        Assert.Equal(78, models.Count);
+    }
+
+    [Fact]
+    public void ParseList_NullModelEntry_IsSkipped()
+    {
+        const string payload = """
+            {"models":[null,{"model":"qwen3:0.6b","name":"qwen3:0.6b","details":{"family":"qwen3"}},null]}
+            """;
+
+        var models = FlmModelParser.ParseList(payload);
+
+        var model = Assert.Single(models);
+        Assert.Equal("qwen3:0.6b", model.Tag);
+    }
+
+    [Fact]
+    public void ParseList_BracesInsideStrings_DoNotBreakMatching()
+    {
+        const string payload = """{"models":[{"model":"weird:1b","name":"a } b","details":{"family":"x } y"}}]} trailing log""";
+
+        var models = FlmModelParser.ParseList(payload);
+
+        var model = Assert.Single(models);
+        Assert.Equal("weird:1b", model.Tag);
+        Assert.Equal("a } b", model.Name);
+    }
 }
 
 public class ModelLabTests

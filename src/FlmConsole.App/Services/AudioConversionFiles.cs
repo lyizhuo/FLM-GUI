@@ -1,4 +1,5 @@
 using System.IO;
+using System.Text.RegularExpressions;
 
 namespace FlmConsole.App.Services;
 
@@ -10,6 +11,10 @@ namespace FlmConsole.App.Services;
 /// request ends. Files left behind by a crash are swept on the next conversion;
 /// a user who turns on "keep" gets seven days and a manual clear button in the
 /// storage page.
+///
+/// The conversion directory is user-configurable, so only files that follow the
+/// converter's own naming scheme are ever measured, swept or deleted. Anything
+/// else in that folder (music, downloads, another tool's output) is left alone.
 /// </remarks>
 public static class AudioConversionFiles
 {
@@ -21,6 +26,14 @@ public static class AudioConversionFiles
 
     /// <summary>Retention for leftovers from a crash.</summary>
     public static readonly TimeSpan SweepRetention = TimeSpan.FromDays(1);
+
+    /// <summary>
+    /// Matches only names the converter itself produces:
+    /// <c>{32 hex GUID}.wav</c> and the in-progress <c>{32 hex GUID}.wav.part</c>.
+    /// </summary>
+    private static readonly Regex OwnFilePattern = new(
+        @"^[0-9a-fA-F]{32}\.wav(\.part)?$",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
     public static string DefaultDirectory =>
         Path.Combine(Path.GetTempPath(), DefaultFolderName, DefaultSubfolderName);
@@ -143,16 +156,21 @@ public static class AudioConversionFiles
         }
     }
 
+    /// <summary>
+    /// Whether a file name belongs to the converter. Uses the bare file name so
+    /// a directory argument can never influence the match.
+    /// </summary>
+    private static bool IsConversionFileName(string? fileName) =>
+        !string.IsNullOrEmpty(fileName) && OwnFilePattern.IsMatch(fileName);
+
     private static IEnumerable<string> EnumerateConversionFiles(string directory)
     {
-        foreach (var file in Directory.EnumerateFiles(directory, "*.wav"))
+        foreach (var file in Directory.EnumerateFiles(directory))
         {
-            yield return file;
-        }
-
-        foreach (var file in Directory.EnumerateFiles(directory, "*.part"))
-        {
-            yield return file;
+            if (IsConversionFileName(Path.GetFileName(file)))
+            {
+                yield return file;
+            }
         }
     }
 }

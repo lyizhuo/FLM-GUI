@@ -35,6 +35,14 @@ public sealed partial class ChatMessageViewModel : ObservableObject
     [ObservableProperty]
     private bool _isStreaming;
 
+    /// <summary>Secondary state shown under the bubble (stopped, generation failed).</summary>
+    [ObservableProperty]
+    private string _marker = string.Empty;
+
+    /// <summary>True when the bubble holds an error placeholder instead of model output.</summary>
+    [ObservableProperty]
+    private bool _isError;
+
     public string Avatar => IsUser ? "你" : "AI";
 }
 
@@ -52,9 +60,6 @@ public sealed partial class SamplingParameters : ObservableObject
 
     [ObservableProperty]
     private int _topK = 40;
-
-    [ObservableProperty]
-    private double _minP;
 
     [ObservableProperty]
     private int _maxTokens = 4096;
@@ -83,7 +88,6 @@ public sealed partial class SamplingParameters : ObservableObject
             if (Math.Abs(Temperature - 0.7) > 0.001) count++;
             if (Math.Abs(TopP - 0.95) > 0.001) count++;
             if (TopK != 40) count++;
-            if (Math.Abs(MinP) > 0.001) count++;
             if (MaxTokens != 4096) count++;
             if (Math.Abs(PresencePenalty) > 0.001) count++;
             if (Math.Abs(FrequencyPenalty) > 0.001) count++;
@@ -101,7 +105,6 @@ public sealed partial class SamplingParameters : ObservableObject
         Temperature = 0.7;
         TopP = 0.95;
         TopK = 40;
-        MinP = 0;
         MaxTokens = 4096;
         PresencePenalty = 0;
         FrequencyPenalty = 0;
@@ -120,7 +123,6 @@ public sealed partial class SamplingParameters : ObservableObject
     partial void OnTemperatureChanged(double value) => NotifyBadge();
     partial void OnTopPChanged(double value) => NotifyBadge();
     partial void OnTopKChanged(int value) => NotifyBadge();
-    partial void OnMinPChanged(double value) => NotifyBadge();
     partial void OnMaxTokensChanged(int value) => NotifyBadge();
     partial void OnPresencePenaltyChanged(double value) => NotifyBadge();
     partial void OnFrequencyPenaltyChanged(double value) => NotifyBadge();
@@ -136,6 +138,7 @@ public sealed partial class ChatViewModel : PageViewModel
 {
     private readonly IFlmServerClient _client;
     private readonly IModelCatalog _catalog;
+    private readonly IFlmServerHost _serverHost;
     private readonly INotificationService _notifications;
     private readonly ILogger<ChatViewModel> _logger;
     private CancellationTokenSource? _generationCts;
@@ -143,11 +146,13 @@ public sealed partial class ChatViewModel : PageViewModel
     public ChatViewModel(
         IFlmServerClient client,
         IModelCatalog catalog,
+        IFlmServerHost serverHost,
         INotificationService notifications,
         ILogger<ChatViewModel> logger)
     {
         _client = client;
         _catalog = catalog;
+        _serverHost = serverHost;
         _notifications = notifications;
         _logger = logger;
         Parameters = new SamplingParameters();
@@ -188,6 +193,8 @@ public sealed partial class ChatViewModel : PageViewModel
 
     public bool HasMessages => Messages.Count > 0;
 
+    public bool ShowSingleTurnBadge => HasChatModels && SelectedModel?.IsSingleTurn == true;
+
     // ---------------------------------------------------------------- lifecycle
 
     protected override async Task OnFirstActivateAsync(CancellationToken cancellationToken)
@@ -214,6 +221,8 @@ public sealed partial class ChatViewModel : PageViewModel
     {
         var models = (await _catalog.GetAsync(cancellationToken: cancellationToken).ConfigureAwait(true))
             .Where(m => m.IsInstalled && m.Kind is FlmModelKind.Llm or FlmModelKind.Vlm)
+            // Translation models have their own page and reject chat history.
+            .Where(m => !m.IsTranslation)
             .ToList();
 
         var previous = SelectedModel?.Tag;
@@ -224,13 +233,14 @@ public sealed partial class ChatViewModel : PageViewModel
         }
 
         HasChatModels = ChatModels.Count > 0;
+        OnPropertyChanged(nameof(ShowSingleTurnBadge));
         SelectedModel = ChatModels.FirstOrDefault(m => m.Tag == previous) ?? ChatModels.FirstOrDefault();
         UpdateThinkingSupport();
         UpdateCanSend();
 
         // An empty picker is confusing; explain what is missing instead.
         ModelHint = ChatModels.Count == 0
-            ? "没有已安装的对话模型。请先在「模型库」下载一个 LLM 并启动服务。"
+            ? "没有已安装的对话模型。请先在「模型库」下载一个 LLM。"
             : string.Empty;
     }
 
@@ -252,7 +262,11 @@ public sealed partial class ChatViewModel : PageViewModel
         UpdateCanSend();
     }
 
-    partial void OnSelectedModelChanged(FlmModel? value) => UpdateThinkingSupport();
+    partial void OnSelectedModelChanged(FlmModel? value)
+    {
+        OnPropertyChanged(nameof(ShowSingleTurnBadge));
+        UpdateThinkingSupport();
+    }
 
     partial void OnThinkingEnabledChanged(bool value) => UpdateCanSend();
 
@@ -269,7 +283,6 @@ public sealed partial class ChatViewModel : PageViewModel
 
     private void UpdateCanSend() =>
         CanSend = !IsGenerating
-                  && ServerReady
                   && SelectedModel is not null
                   && !string.IsNullOrWhiteSpace(Input);
 
@@ -333,6 +346,15 @@ public sealed partial class ChatViewModel : PageViewModel
 
         try
         {
+            if (!await EnsureServerAsync(_generationCts.Token).ConfigureAwait(true))
+            {
+                reply.Text = "无法连接服务：启动或切换模型失败，详情见「服务与 API」的日志。";
+                reply.IsError = true;
+                return;
+            }
+
+            // Measure TTFT/tok·s from the request, not from any server restart.
+            stopwatch.Restart();
             var request = BuildRequest(text);
             var thinking = new System.Text.StringBuilder();
             var content = new System.Text.StringBuilder();
@@ -360,21 +382,38 @@ public sealed partial class ChatViewModel : PageViewModel
                         var rate = elapsed > 0 && completion > 0 ? completion / elapsed : 0;
                         reply.Stats = $"TTFT {firstToken?.TotalSeconds ?? 0:0.00}s · " +
                                       $"{completion} tokens · {rate:0.0} tok/s · 输入 {chunk.PromptTokens ?? 0}";
-                        ContextUsage = chunk.PromptTokens is { } prompt
-                            ? $"上下文 {prompt} / {SelectedModel?.ContextLength ?? 0}"
-                            : ContextUsage;
+                        if (chunk.PromptTokens is { } prompt)
+                        {
+                            var contextLimit = SelectedModel?.ContextLength ?? 0;
+                            ContextUsage = contextLimit > 0
+                                ? $"上下文 {prompt} / {contextLimit}"
+                                : $"上下文 {prompt}";
+                        }
+
                         break;
 
                     case ChatChunkKind.Error:
-                        reply.Text = content.Length > 0 ? content.ToString() : string.Empty;
-                        _notifications.Error("生成失败", chunk.Text);
+                    {
+                        var detail = chunk.Text is { Length: > 0 } errorText ? errorText : "未知错误";
+                        if (content.Length == 0 && reply.Text.Length == 0)
+                        {
+                            reply.Text = $"（生成失败：{detail}）";
+                            reply.IsError = true;
+                        }
+                        else
+                        {
+                            reply.Marker = "生成失败";
+                        }
+
+                        _notifications.Error("生成失败", detail);
                         break;
+                    }
                 }
             }
         }
         catch (OperationCanceledException)
         {
-            reply.Text += "\n（已停止）";
+            reply.Marker = "已停止";
         }
         catch (Exception ex)
         {
@@ -383,6 +422,7 @@ public sealed partial class ChatViewModel : PageViewModel
             if (string.IsNullOrEmpty(reply.Text))
             {
                 reply.Text = $"请求失败：{ex.Message}";
+                reply.IsError = true;
             }
         }
         finally
@@ -398,23 +438,197 @@ public sealed partial class ChatViewModel : PageViewModel
     [RelayCommand]
     private void StopGeneration() => _generationCts?.Cancel();
 
+    /// <summary>
+    /// Chat shares FLM's single LLM slot with translation: a running server
+    /// with the selected model is reused, while any other LLM makes
+    /// <c>flm serve</c> restart, keeping the ASR/embedding/decision sidecars
+    /// and the port.
+    /// </summary>
+    private async Task<bool> EnsureServerAsync(CancellationToken cancellationToken)
+    {
+        if (SelectedModel is not { } model)
+        {
+            return false;
+        }
+
+        if (_serverHost.State == ServerState.Starting)
+        {
+            if (!await WaitForServerAsync(cancellationToken).ConfigureAwait(true))
+            {
+                return false;
+            }
+        }
+        else if (_serverHost.State == ServerState.Stopping)
+        {
+            // Let the in-flight stop finish before deciding whether to start.
+            await WaitForStopToFinishAsync(cancellationToken).ConfigureAwait(true);
+        }
+
+        if (_serverHost.State == ServerState.Running)
+        {
+            // Another LLM may have started while we were waiting; reuse it only
+            // when it is the model the user selected.
+            if (string.Equals(_serverHost.CurrentSettings?.ChatModel, model.Tag, StringComparison.OrdinalIgnoreCase))
+            {
+                ServerReady = true;
+                return true;
+            }
+        }
+
+        var running = _serverHost.CurrentSettings;
+        var settings = (running ?? new ServeSettings()) with
+        {
+            ChatModel = model.Tag,
+            Port = running?.Port ?? _client.Options.Port,
+            Host = running?.Host ?? _client.Options.Host,
+        };
+
+        try
+        {
+            var started = await _serverHost.StartAsync(settings, cancellationToken).ConfigureAwait(true);
+            if (!started)
+            {
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    throw new OperationCanceledException(cancellationToken);
+                }
+
+                _notifications.Error("服务启动失败", "详情见「服务与 API」的日志");
+                return false;
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Could not start the server for chat");
+            _notifications.Error("服务启动失败", ex.Message);
+            return false;
+        }
+
+        ServerReady = true;
+        return true;
+    }
+
+    private async Task<bool> WaitForServerAsync(CancellationToken cancellationToken)
+    {
+        var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        void OnStateChanged(object? sender, ServerState state)
+        {
+            if (state == ServerState.Running)
+            {
+                completion.TrySetResult(true);
+            }
+            else if (state is ServerState.Stopped or ServerState.Failed)
+            {
+                completion.TrySetResult(false);
+            }
+        }
+
+        _serverHost.StateChanged += OnStateChanged;
+        try
+        {
+            // Subscribe first, then re-check: a transition between the caller's
+            // check and the subscription must not be missed.
+            var state = _serverHost.State;
+            if (state == ServerState.Running)
+            {
+                ServerReady = true;
+                return true;
+            }
+
+            if (state is ServerState.Stopped or ServerState.Failed)
+            {
+                _notifications.Error("服务启动失败", "详情见「服务与 API」的日志");
+                return false;
+            }
+
+            var completed = await completion.Task
+                .WaitAsync(TimeSpan.FromSeconds(120), cancellationToken).ConfigureAwait(true);
+            ServerReady = completed;
+            if (!completed)
+            {
+                _notifications.Error("服务启动失败", "详情见「服务与 API」的日志");
+            }
+
+            return completed;
+        }
+        catch (TimeoutException)
+        {
+            _notifications.Error("服务启动超时", "详情见「服务与 API」的日志");
+            return false;
+        }
+        finally
+        {
+            _serverHost.StateChanged -= OnStateChanged;
+        }
+    }
+
+    private async Task WaitForStopToFinishAsync(CancellationToken cancellationToken)
+    {
+        if (_serverHost.State != ServerState.Stopping)
+        {
+            return;
+        }
+
+        var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        void OnStateChanged(object? sender, ServerState state)
+        {
+            if (state is not (ServerState.Starting or ServerState.Stopping))
+            {
+                completion.TrySetResult(true);
+            }
+        }
+
+        _serverHost.StateChanged += OnStateChanged;
+        try
+        {
+            if (_serverHost.State != ServerState.Stopping)
+            {
+                return;
+            }
+
+            try
+            {
+                await completion.Task.WaitAsync(TimeSpan.FromSeconds(30), cancellationToken)
+                    .ConfigureAwait(true);
+            }
+            catch (TimeoutException)
+            {
+                // Fall through: the subsequent StartAsync reports the real error.
+            }
+        }
+        finally
+        {
+            _serverHost.StateChanged -= OnStateChanged;
+        }
+    }
+
     private ChatRequest BuildRequest(string text)
     {
         var model = SelectedModel!;
-        var history = Messages
-            .Where(m => !m.IsStreaming && !string.IsNullOrEmpty(m.Text))
-            .Select(m => new ChatMessage
+        // A single-turn model rejects any request carrying an assistant
+        // message, so send only the message the user just submitted.
+        List<ChatMessage> history = model.IsSingleTurn
+            ? new List<ChatMessage>
             {
-                Role = m.IsUser ? "user" : "assistant",
-                Content = m.Text,
-            })
-            .ToList();
-
-        // The reply being generated has no text yet; history already covers the turn.
-        if (history.Count == 0 || history[^1].Role == "user")
-        {
-            // the user message was just added above
-        }
+                new() { Role = "user", Content = text },
+            }
+            : TrimHistoryToFit(
+                Messages
+                    .Where(m => !m.IsStreaming && !m.IsError && !string.IsNullOrEmpty(m.Text))
+                    .Select(m => new ChatMessage
+                    {
+                        Role = m.IsUser ? "user" : "assistant",
+                        Content = m.Text,
+                    })
+                    .ToList(),
+                model.ContextLength,
+                Parameters.MaxTokens);
 
         return new ChatRequest
         {
@@ -425,7 +639,6 @@ public sealed partial class ChatViewModel : PageViewModel
             Temperature = Parameters.Temperature,
             TopP = Parameters.TopP,
             TopK = Parameters.TopK,
-            MinP = Parameters.MinP > 0 ? Parameters.MinP : null,
             MaxTokens = Parameters.MaxTokens > 0 ? Parameters.MaxTokens : null,
             PresencePenalty = Parameters.PresencePenalty != 0 ? Parameters.PresencePenalty : null,
             FrequencyPenalty = Parameters.FrequencyPenalty != 0 ? Parameters.FrequencyPenalty : null,
@@ -434,5 +647,47 @@ public sealed partial class ChatViewModel : PageViewModel
             ReasoningEffort = string.IsNullOrEmpty(Parameters.ReasoningEffort) ? null : Parameters.ReasoningEffort,
             Think = SupportsThinking ? ThinkingEnabled : null,
         };
+    }
+
+    /// <summary>
+    /// Keeps the most recent turns within a conservative character budget for
+    /// the model's context window so a long session is not rejected by the
+    /// server. The newest message (the current user input) is always kept.
+    /// </summary>
+    private static List<ChatMessage> TrimHistoryToFit(List<ChatMessage> history, int contextLength, int maxTokens)
+    {
+        if (history.Count == 0 || contextLength <= 0)
+        {
+            return history;
+        }
+
+        var reservedTokens = Math.Max(maxTokens > 0 ? maxTokens : 4096, 0) + 128;
+        var availableTokens = Math.Max(0, contextLength - reservedTokens);
+        var charBudget = availableTokens * 2;
+
+        var kept = new List<ChatMessage>();
+        var used = 0;
+        for (var i = history.Count - 1; i >= 0; i--)
+        {
+            var message = history[i];
+            var length = message.Content.Length;
+            if (kept.Count > 0 && used + length > charBudget)
+            {
+                break;
+            }
+
+            kept.Add(message);
+            used += length;
+        }
+
+        kept.Reverse();
+
+        // Never begin the conversation with an orphan assistant turn.
+        while (kept.Count > 0 && kept[0].Role != "user")
+        {
+            kept.RemoveAt(0);
+        }
+
+        return kept;
     }
 }

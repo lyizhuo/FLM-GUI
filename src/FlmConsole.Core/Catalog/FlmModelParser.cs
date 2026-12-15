@@ -22,44 +22,136 @@ public static class FlmModelParser
     /// </summary>
     public static IReadOnlyList<FlmModel> ParseList(string json)
     {
+        return TryParseList(json, out var models) ? models : [];
+    }
+
+    /// <summary>
+    /// Parses the listing and reports whether a valid <c>models</c> array was
+    /// found. An empty array is a valid listing (<c>true</c> with zero models);
+    /// a malformed or missing body is <c>false</c>. Callers that want to show a
+    /// refresh failure need to distinguish the two.
+    /// </summary>
+    public static bool TryParseList(string json, out IReadOnlyList<FlmModel> models)
+    {
+        models = [];
         if (string.IsNullOrWhiteSpace(json))
         {
-            return [];
+            return false;
         }
 
-        // flm may prefix warnings before the JSON body; start at the first '{'.
-        var start = json.IndexOf('{');
-        if (start < 0)
+        // flm may prefix or follow the JSON body with log lines, so a plain
+        // json[start..] can fail on trailing text. Try each balanced object until
+        // one deserializes as the model listing.
+        ListDto? dto = null;
+        foreach (var candidate in EnumerateJsonObjects(json))
         {
-            return [];
-        }
-
-        ListDto? dto;
-        try
-        {
-            dto = JsonSerializer.Deserialize<ListDto>(json[start..], JsonOptions);
-        }
-        catch (JsonException)
-        {
-            return [];
-        }
-
-        if (dto?.Models is null)
-        {
-            return [];
-        }
-
-        var models = new List<FlmModel>(dto.Models.Count);
-        foreach (var entry in dto.Models)
-        {
-            var model = Map(entry);
-            if (model is not null && !IsPlaceholder(model))
+            try
             {
-                models.Add(model);
+                var dtoCandidate = JsonSerializer.Deserialize<ListDto>(candidate, JsonOptions);
+                if (dtoCandidate?.Models is not null)
+                {
+                    dto = dtoCandidate;
+                    break;
+                }
+            }
+            catch (JsonException)
+            {
+                // 不是 flm 的清单（例如日志里的花括号），继续找下一个候选。
             }
         }
 
-        return models;
+        if (dto is null || dto.Models is null)
+        {
+            return false;
+        }
+
+        var resultModels = new List<FlmModel>(dto.Models.Count);
+        foreach (var entry in dto.Models)
+        {
+            // "models": [null] 这类脏数据要跳过，不能让 Map 里 NRE 崩掉整个目录。
+            if (entry is null)
+            {
+                continue;
+            }
+
+            var model = Map(entry);
+            if (model is not null && !IsPlaceholder(model))
+            {
+                resultModels.Add(model);
+            }
+        }
+
+        models = resultModels;
+        return true;
+    }
+
+    /// <summary>
+    /// Yields balanced, brace-matched JSON objects found in mixed console output.
+    /// The scan is string and escape aware, so braces inside string values (or a
+    /// truncation) do not produce a bogus slice.
+    /// </summary>
+    internal static IEnumerable<string> EnumerateJsonObjects(string text)
+    {
+        var index = text.IndexOf('{');
+        while (index >= 0)
+        {
+            var candidate = ExtractBalancedObject(text, index);
+            if (candidate is not null)
+            {
+                yield return candidate;
+            }
+
+            index = text.IndexOf('{', index + 1);
+        }
+    }
+
+    private static string? ExtractBalancedObject(string text, int start)
+    {
+        var depth = 0;
+        var inString = false;
+        var escaped = false;
+
+        for (var i = start; i < text.Length; i++)
+        {
+            var c = text[i];
+            if (inString)
+            {
+                if (escaped)
+                {
+                    escaped = false;
+                }
+                else if (c == '\\')
+                {
+                    escaped = true;
+                }
+                else if (c == '"')
+                {
+                    inString = false;
+                }
+
+                continue;
+            }
+
+            switch (c)
+            {
+                case '"':
+                    inString = true;
+                    break;
+                case '{':
+                    depth++;
+                    break;
+                case '}':
+                    depth--;
+                    if (depth == 0)
+                    {
+                        return text[start..(i + 1)];
+                    }
+
+                    break;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -142,7 +234,7 @@ public static class FlmModelParser
     private sealed class ListDto
     {
         [JsonPropertyName("models")]
-        public List<ModelDto>? Models { get; init; }
+        public List<ModelDto?>? Models { get; init; }
     }
 
     private sealed class ModelDto

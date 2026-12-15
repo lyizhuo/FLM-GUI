@@ -2,6 +2,7 @@ using System.IO;
 using System.Runtime.CompilerServices;
 using FlmConsole.App.Services;
 using FlmConsole.App.ViewModels.Pages;
+using FlmConsole.Core.Cli;
 using FlmConsole.Core.Http;
 using FlmConsole.Core.Models;
 using FlmConsole.Core.Server;
@@ -16,9 +17,28 @@ namespace FlmConsole.UiTests;
 /// the user is converted first, the converted path is what goes on the wire,
 /// and the temporary file is gone afterwards.
 /// </summary>
-public class TranscriptionPreprocessingTests
+public class TranscriptionPreprocessingTests : IDisposable
 {
+    private readonly List<string> _conversionDirectories = [];
+
     private static string AacFixture => Path.Combine(AppContext.BaseDirectory, "Assets", "sample.m4a");
+
+    public void Dispose()
+    {
+        foreach (var directory in _conversionDirectories)
+        {
+            try
+            {
+                if (Directory.Exists(directory))
+                {
+                    Directory.Delete(directory, recursive: true);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+    }
 
     [Fact]
     public async Task Transcribe_ReloadsAChatOnlyServerWithTheSpeechModel()
@@ -219,7 +239,10 @@ public class TranscriptionPreprocessingTests
             // sample.m4a + response_format=json -> sample.json
             var saved = Path.Combine(directory, "sample.json");
             Assert.True(File.Exists(saved), $"没有自动保存到 {saved}");
-            Assert.Contains("测试文本", File.ReadAllText(saved));
+            using (var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(saved)))
+            {
+                Assert.Equal("测试文本", doc.RootElement.GetProperty("text").GetString());
+            }
         }
         finally
         {
@@ -230,18 +253,235 @@ public class TranscriptionPreprocessingTests
         }
     }
 
-    private static TranscriptionViewModel CreateViewModel(
+    [Fact]
+    public async Task Transcribe_AutoSaveJson_KeepsRawServerResponse()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"flm-autosave-{Guid.NewGuid():N}");
+        const string raw = """{"text":"显示文本","segments":[{"id":0,"start":0.0,"end":1.0}]}""";
+        var wave = CreateWaveFile();
+        try
+        {
+            var client = new RecordingClient
+            {
+                Chunks = [TranscriptionChunk.Final("显示文本", raw)],
+            };
+            var vm = CreateViewModel(client, new SilentNotifications());
+            vm.SelectedModel = new FlmModel
+            {
+                Tag = "whisper-v3:turbo",
+                IsInstalled = true,
+                IsSpeechRecognition = true,
+            };
+            vm.OutputDirectory = directory;
+            vm.SetAudioFile(wave);
+
+            await vm.TranscribeCommand.ExecuteAsync(null);
+
+            var saved = Path.Combine(directory, Path.GetFileNameWithoutExtension(wave) + ".json");
+            Assert.True(File.Exists(saved), $"没有自动保存到 {saved}");
+            Assert.Equal(raw, File.ReadAllText(saved));
+        }
+        finally
+        {
+            File.Delete(wave);
+            if (Directory.Exists(directory))
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Transcribe_UsesSnapshottedModelWhenSelectionChanges()
+    {
+        var client = new RecordingClient();
+        var vm = CreateViewModel(client, new SilentNotifications());
+        vm.SyncServerState(ServerState.Running);
+        vm.SelectedModel = new FlmModel
+        {
+            Tag = "r2t2:1.7b",
+            IsInstalled = true,
+            IsSpeechRecognition = true,
+            SupportsStreamingTranscription = true,
+        };
+        vm.SetAudioFile(AacFixture);
+
+        // The picker is live while the request is in flight; nulling it used
+        // to throw at completion and lose the history/auto-save.
+        client.OnRequest = _ => vm.SelectedModel = null;
+
+        await vm.TranscribeCommand.ExecuteAsync(null);
+
+        Assert.Equal("完成", vm.StatusText);
+        Assert.Equal("测试文本", vm.Transcript);
+        var row = Assert.Single(vm.History);
+        Assert.Equal("r2t2:1.7b", row.Model);
+        Assert.StartsWith("r2t2:1.7b", vm.ResultMeta);
+    }
+
+    [Fact]
+    public async Task Transcribe_WaitsForStartingServerAndRestartsWhenAsrDiffers()
+    {
+        var host = new StartingHost
+        {
+            CurrentSettings = new ServeSettings { AsrModel = "whisper-v3:turbo" },
+        };
+        var client = new RecordingClient();
+        var vm = CreateViewModel(client, new SilentNotifications(), host);
+        vm.SelectedModel = new FlmModel
+        {
+            Tag = "r2t2:1.7b",
+            IsInstalled = true,
+            IsSpeechRecognition = true,
+            SupportsStreamingTranscription = true,
+        };
+        var wave = CreateWaveFile();
+        try
+        {
+            vm.SetAudioFile(wave);
+            await vm.TranscribeCommand.ExecuteAsync(null);
+        }
+        finally
+        {
+            File.Delete(wave);
+        }
+
+        Assert.Equal(1, host.StartCount);
+        Assert.Equal("r2t2:1.7b", host.CurrentSettings?.AsrModel);
+        Assert.Equal("完成", vm.StatusText);
+        Assert.Single(client.Requests);
+    }
+
+    [Fact]
+    public async Task Reactivate_KeepsStreamingDisabledAcrossModelReload()
+    {
+        var catalog = new MutableCatalog([StreamingModel("r2t2:1.7b")]);
+        var vm = CreateViewModel(new RecordingClient(), new SilentNotifications(), catalog: catalog);
+
+        await vm.ActivateAsync();
+        Assert.Equal("r2t2:1.7b", vm.SelectedModel?.Tag);
+        Assert.True(vm.StreamEnabled);
+
+        vm.StreamEnabled = false;
+        catalog.Set([StreamingModel("r2t2:2b")]);
+
+        await vm.ActivateAsync();
+
+        Assert.Equal("r2t2:2b", vm.SelectedModel?.Tag);
+        Assert.False(vm.StreamEnabled);
+        Assert.True(vm.CanStream);
+    }
+
+    [Fact]
+    public void SetAudioFile_ClearsPreviousResult()
+    {
+        var vm = CreateViewModel(new RecordingClient(), new SilentNotifications());
+        vm.Transcript = "旧结果";
+        vm.HasResult = true;
+        vm.ResultMeta = "旧元数据";
+        vm.PerformanceText = "旧耗时";
+        vm.StatusText = "完成";
+
+        var wave = CreateWaveFile();
+        try
+        {
+            vm.SetAudioFile(wave);
+        }
+        finally
+        {
+            File.Delete(wave);
+        }
+
+        Assert.Equal(string.Empty, vm.Transcript);
+        Assert.False(vm.HasResult);
+        Assert.Equal("尚未开始", vm.ResultMeta);
+        Assert.Equal("就绪", vm.StatusText);
+        Assert.Equal("—", vm.PerformanceText);
+    }
+
+    [Fact]
+    public async Task Transcribe_Streaming_CountsSegmentsAndAccumulatesText()
+    {
+        var host = new StubServerHost();
+        host.SeedRunning(new ServeSettings { AsrModel = "r2t2:1.7b" });
+        var client = new RecordingClient
+        {
+            Chunks =
+            [
+                TranscriptionChunk.Delta("一"),
+                TranscriptionChunk.Delta("二"),
+                TranscriptionChunk.Final("一二"),
+            ],
+        };
+        var vm = CreateViewModel(client, new SilentNotifications(), host);
+        vm.SelectedModel = StreamingModel("r2t2:1.7b");
+        var wave = CreateWaveFile();
+        try
+        {
+            vm.SetAudioFile(wave);
+            Assert.True(vm.CanStream);
+            Assert.True(vm.StreamEnabled);
+
+            await vm.TranscribeCommand.ExecuteAsync(null);
+        }
+        finally
+        {
+            File.Delete(wave);
+        }
+
+        var request = Assert.Single(client.Requests);
+        Assert.True(request.Stream);
+        Assert.Equal(2, vm.ReceivedSegments);
+        Assert.True(vm.IsStreamOutput);
+        Assert.Equal("一二", vm.Transcript);
+        Assert.Contains("2 段", vm.PerformanceText);
+    }
+
+    private static FlmModel StreamingModel(string tag) => new()
+    {
+        Tag = tag,
+        Name = tag,
+        Kind = FlmModelKind.Asr,
+        Family = "r2t2",
+        IsInstalled = true,
+        IsSpeechRecognition = true,
+        SupportsStreamingTranscription = true,
+    };
+
+    private static string CreateWaveFile()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"flm-vm-wave-{Guid.NewGuid():N}.wav");
+        var tone = new SignalGenerator(16_000, 1)
+        {
+            Frequency = 440,
+            Gain = 0.1f,
+        }.Take(TimeSpan.FromSeconds(0.25));
+        WaveFileWriter.CreateWaveFile16(path, tone);
+        return path;
+    }
+
+    private TranscriptionViewModel CreateViewModel(
         RecordingClient client,
         INotificationService notifications,
-        StubServerHost? host = null) =>
-        new(
+        IFlmServerHost? host = null,
+        IModelCatalog? catalog = null)
+    {
+        // Isolate every test's conversion output (and stale-file sweep) in its
+        // own temp folder instead of the shared %TEMP%\FlmConsole\audio.
+        var conversionDirectory = Path.Combine(
+            Path.GetTempPath(), "flm-conv-" + Guid.NewGuid().ToString("N"));
+        _conversionDirectories.Add(conversionDirectory);
+        var settings = new MemorySettings(conversionDirectory);
+
+        return new TranscriptionViewModel(
             client,
-            new StubCatalog(),
+            catalog ?? new StubCatalog(),
             notifications,
-            new MemorySettings(),
-            new AudioPreprocessor(),
+            settings,
+            new AudioPreprocessor(settings),
             host ?? new StubServerHost(),
             NullLogger<TranscriptionViewModel>.Instance);
+    }
 
     private sealed class StubCatalog : IModelCatalog
     {
@@ -250,6 +490,8 @@ public class TranscriptionPreprocessingTests
         public IReadOnlyList<FlmModel> Installed { get; } = [];
 
         public DateTimeOffset? LoadedAt => null;
+
+        public string? LastError => null;
 
         public event EventHandler? Changed
         {
@@ -263,12 +505,100 @@ public class TranscriptionPreprocessingTests
             Task.FromResult<IReadOnlyList<FlmModel>>([]);
     }
 
+    private sealed class MutableCatalog(IReadOnlyList<FlmModel> models) : IModelCatalog
+    {
+        private IReadOnlyList<FlmModel> _models = models;
+
+        public IReadOnlyList<FlmModel> Models => _models;
+
+        public IReadOnlyList<FlmModel> Installed => _models.Where(m => m.IsInstalled).ToList();
+
+        public DateTimeOffset? LoadedAt => DateTimeOffset.Now;
+
+        public string? LastError => null;
+
+        public event EventHandler? Changed
+        {
+            add { }
+            remove { }
+        }
+
+        public void Set(IReadOnlyList<FlmModel> models) => _models = models;
+
+        public Task<IReadOnlyList<FlmModel>> GetAsync(
+            bool forceReload = false,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(_models);
+    }
+
+    private sealed class StartingHost : IFlmServerHost
+    {
+        private EventHandler<ServerState>? _stateChanged;
+
+        public ServerState State { get; private set; } = ServerState.Starting;
+
+        public IReadOnlyList<string> Arguments => [];
+
+        public ServeSettings? CurrentSettings { get; set; }
+
+        public int StartCount { get; private set; }
+
+        public event EventHandler<ServerState>? StateChanged
+        {
+            add
+            {
+                _stateChanged += value;
+                _ = RaiseRunningAsync();
+            }
+            remove => _stateChanged -= value;
+        }
+
+        public event EventHandler<FlmOutputLine>? LogReceived
+        {
+            add { }
+            remove { }
+        }
+
+        private async Task RaiseRunningAsync()
+        {
+            await Task.Delay(10).ConfigureAwait(false);
+            var handler = _stateChanged;
+            if (handler is null)
+            {
+                return;
+            }
+
+            State = ServerState.Running;
+            handler(this, State);
+        }
+
+        public Task<bool> StartAsync(ServeSettings settings, CancellationToken cancellationToken = default)
+        {
+            StartCount++;
+            CurrentSettings = settings;
+            State = ServerState.Running;
+            return Task.FromResult(true);
+        }
+
+        public Task StopAsync(CancellationToken cancellationToken = default)
+        {
+            State = ServerState.Stopped;
+            return Task.CompletedTask;
+        }
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
     private sealed class RecordingClient : IFlmServerClient
     {
         public List<TranscriptionRequest> Requests { get; } = [];
 
         /// <summary>Thrown instead of yielding a result, for failure-path tests.</summary>
         public Exception? Failure { get; init; }
+
+        public IReadOnlyList<TranscriptionChunk>? Chunks { get; set; }
+
+        public Action<TranscriptionRequest>? OnRequest { get; set; }
 
         public FlmServerOptions Options { get; } = new();
 
@@ -320,7 +650,18 @@ public class TranscriptionPreprocessingTests
                 throw Failure;
             }
 
+            OnRequest?.Invoke(request);
             await Task.CompletedTask;
+            if (Chunks is { } chunks)
+            {
+                foreach (var chunk in chunks)
+                {
+                    yield return chunk;
+                }
+
+                yield break;
+            }
+
             yield return TranscriptionChunk.Final("测试文本");
         }
     }
@@ -346,7 +687,12 @@ public class TranscriptionPreprocessingTests
 
     private sealed class MemorySettings : IAppSettingsStore
     {
-        public AppSettings Current { get; private set; } = new();
+        public MemorySettings(string conversionDirectory)
+        {
+            Current = new AppSettings { AudioConversionDirectory = conversionDirectory };
+        }
+
+        public AppSettings Current { get; private set; }
 
         public AppSettings Load() => Current;
 
@@ -378,6 +724,4 @@ public class TranscriptionPreprocessingTests
         }
     }
 }
-
-
 

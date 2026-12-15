@@ -38,13 +38,15 @@ public class AudioPreprocessorTests
     [Fact]
     public async Task PrepareAsync_ConvertsM4aTo16kMonoWav()
     {
-        var preprocessor = new AudioPreprocessor();
+        using var sandbox = new ConversionSandbox();
+        var preprocessor = sandbox.CreatePreprocessor();
 
         using var prepared = await preprocessor.PrepareAsync(
             AacFixture, progress: null, CancellationToken.None);
 
         Assert.True(prepared.Converted);
         Assert.NotEqual(AacFixture, prepared.Path);
+        Assert.StartsWith(sandbox.TempDirectory, prepared.Path, StringComparison.OrdinalIgnoreCase);
         Assert.True(File.Exists(prepared.Path), prepared.Path);
 
         using (var reader = new WaveFileReader(prepared.Path))
@@ -83,12 +85,19 @@ public class AudioPreprocessorTests
     [Fact]
     public async Task PrepareAsync_ReportsProgress()
     {
+        using var sandbox = new ConversionSandbox();
         var progress = new RecordingProgress();
 
-        using var prepared = await new AudioPreprocessor().PrepareAsync(
+        using var prepared = await sandbox.CreatePreprocessor().PrepareAsync(
             AacFixture, progress, CancellationToken.None);
 
-        Assert.NotEmpty(progress.Values);
+        Assert.True(progress.Values.Count >= 3,
+            $"进度回调太少：{progress.Values.Count} 个值");
+        Assert.All(progress.Values, value => Assert.InRange(value, 0.0, 1.0));
+        Assert.True(progress.Values.Zip(progress.Values.Skip(1)).All(pair => pair.Second >= pair.First),
+            "进度值必须单调不减");
+        Assert.True(progress.Values.Zip(progress.Values.Skip(1)).Any(pair => pair.Second > pair.First),
+            "进度必须出现至少一次递增");
         Assert.InRange(progress.Values[^1], 0.99, 1.0);
     }
 
@@ -100,8 +109,9 @@ public class AudioPreprocessorTests
 
         try
         {
+            using var sandbox = new ConversionSandbox();
             await Assert.ThrowsAsync<AudioConversionException>(() =>
-                new AudioPreprocessor().PrepareAsync(path, progress: null, CancellationToken.None));
+                sandbox.CreatePreprocessor().PrepareAsync(path, progress: null, CancellationToken.None));
         }
         finally
         {
@@ -130,57 +140,27 @@ public class AudioPreprocessorTests
     [Fact]
     public async Task PrepareAsync_UsesConfiguredDirectory()
     {
-        var directory = Path.Combine(Path.GetTempPath(), $"flm-conv-{Guid.NewGuid():N}");
-        var settings = new MemorySettings();
-        var current = settings.Load();
-        current.AudioConversionDirectory = directory;
-        settings.Save(current);
+        using var sandbox = new ConversionSandbox();
 
-        try
-        {
-            using var prepared = await new AudioPreprocessor(settings).PrepareAsync(
-                AacFixture, progress: null, CancellationToken.None);
+        using var prepared = await sandbox.CreatePreprocessor().PrepareAsync(
+            AacFixture, progress: null, CancellationToken.None);
 
-            Assert.True(prepared.Converted);
-            Assert.StartsWith(directory, prepared.Path, StringComparison.OrdinalIgnoreCase);
-        }
-        finally
-        {
-            AudioConversionFiles.Clear(directory);
-            if (Directory.Exists(directory))
-            {
-                Directory.Delete(directory);
-            }
-        }
+        Assert.True(prepared.Converted);
+        Assert.StartsWith(sandbox.TempDirectory, prepared.Path, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
     public async Task PrepareAsync_KeepsTheFileWhenTheSettingAsksForIt()
     {
-        var directory = Path.Combine(Path.GetTempPath(), $"flm-conv-{Guid.NewGuid():N}");
-        var settings = new MemorySettings();
-        var current = settings.Load();
-        current.AudioConversionDirectory = directory;
-        current.KeepConvertedAudio = true;
-        settings.Save(current);
+        using var sandbox = new ConversionSandbox(keep: true);
 
-        try
-        {
-            var prepared = await new AudioPreprocessor(settings).PrepareAsync(
-                AacFixture, progress: null, CancellationToken.None);
-            var path = prepared.Path;
+        var prepared = await sandbox.CreatePreprocessor().PrepareAsync(
+            AacFixture, progress: null, CancellationToken.None);
+        var path = prepared.Path;
 
-            prepared.Dispose();
-            Assert.True(File.Exists(path), "开启保留后不应删除转换文件");
-        }
-        finally
-        {
-            AudioConversionFiles.Clear(directory);
-            if (Directory.Exists(directory))
-            {
-                Directory.Delete(directory);
-            }
-        }
+        prepared.Dispose();
+        Assert.True(File.Exists(path), "开启保留后不应删除转换文件");
+        Assert.StartsWith(sandbox.TempDirectory, path, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -191,15 +171,19 @@ public class AudioPreprocessorTests
 
         try
         {
-            File.WriteAllBytes(Path.Combine(directory, "a.wav"), new byte[100]);
-            File.WriteAllBytes(Path.Combine(directory, "b.part"), new byte[50]);
+            var ownWav = $"{Guid.NewGuid():N}.wav";
+            var ownPart = $"{Guid.NewGuid():N}.wav.part";
+            File.WriteAllBytes(Path.Combine(directory, ownWav), new byte[100]);
+            File.WriteAllBytes(Path.Combine(directory, ownPart), new byte[50]);
 
             var (count, bytes) = AudioConversionFiles.Measure(directory);
             Assert.Equal(2, count);
             Assert.Equal(150, bytes);
 
             Assert.Equal(2, AudioConversionFiles.Clear(directory));
-            Assert.False(CanClear(directory));
+            Assert.False(File.Exists(Path.Combine(directory, ownWav)));
+            Assert.False(File.Exists(Path.Combine(directory, ownPart)));
+            Assert.Equal(0, AudioConversionFiles.Measure(directory).Count);
         }
         finally
         {
@@ -208,9 +192,40 @@ public class AudioPreprocessorTests
                 Directory.Delete(directory, recursive: true);
             }
         }
+    }
 
-        static bool CanClear(string path) =>
-            AudioConversionFiles.Measure(path).Count > 0;
+    private sealed class ConversionSandbox : IDisposable
+    {
+        private readonly MemorySettings _settings = new();
+
+        public ConversionSandbox(bool keep = false)
+        {
+            TempDirectory = Path.Combine(Path.GetTempPath(), $"flm-conv-test-{Guid.NewGuid():N}");
+            var current = _settings.Load();
+            current.AudioConversionDirectory = TempDirectory;
+            current.KeepConvertedAudio = keep;
+            _settings.Save(current);
+        }
+
+        public string TempDirectory { get; }
+
+        public AudioPreprocessor CreatePreprocessor() => new(_settings);
+
+        public void Dispose()
+        {
+            AudioConversionFiles.Clear(TempDirectory);
+            try
+            {
+                if (Directory.Exists(TempDirectory))
+                {
+                    Directory.Delete(TempDirectory, recursive: true);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Best effort: the directory lives under %TEMP%.
+            }
+        }
     }
 
     private sealed class MemorySettings : IAppSettingsStore

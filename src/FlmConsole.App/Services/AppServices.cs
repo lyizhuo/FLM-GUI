@@ -50,19 +50,6 @@ public sealed class NotificationService : INotificationService
 /// </summary>
 public sealed partial class AppSettings : ObservableObject
 {
-    /// <summary>Remembered serve settings so the next launch can restore them.</summary>
-    public string? LastChatModel { get; set; }
-
-    public string? LastAsrModel { get; set; }
-
-    public int LastPort { get; set; } = 52625;
-
-    public string PowerMode { get; set; } = "performance";
-
-    public int ContextLength { get; set; } = 32768;
-
-    public bool AutoStartServer { get; set; }
-
     /// <summary>Closing the window hides it to the tray instead of exiting.</summary>
     public bool MinimizeToTray { get; set; } = true;
 
@@ -148,15 +135,36 @@ public sealed class AppSettingsStore : IAppSettingsStore
 
     public void Save(AppSettings settings)
     {
+        string? tempPath = null;
         try
         {
             Directory.CreateDirectory(DirectoryPath);
             var json = System.Text.Json.JsonSerializer.Serialize(settings, JsonOptions);
-            File.WriteAllText(FilePath, json);
+
+            // Write a sibling temp file and replace atomically: a crash or power
+            // loss mid-write must never leave a truncated settings.json, which
+            // Load would treat as corrupt and silently reset to defaults.
+            tempPath = Path.Combine(DirectoryPath, $"settings.{Guid.NewGuid():N}.tmp");
+            File.WriteAllText(tempPath, json);
+            File.Move(tempPath, FilePath, overwrite: true);
+            tempPath = null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // Saving preferences is best-effort.
+        }
+        finally
+        {
+            if (tempPath is not null)
+            {
+                try
+                {
+                    File.Delete(tempPath);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                }
+            }
         }
     }
 }

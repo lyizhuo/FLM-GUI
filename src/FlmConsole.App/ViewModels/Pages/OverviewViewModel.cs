@@ -52,6 +52,9 @@ public sealed partial class OverviewViewModel(
     [ObservableProperty]
     private string _serverEndpoint = "—";
 
+    partial void OnServerEndpointChanged(string value) =>
+        OnPropertyChanged(nameof(HasServerEndpoint));
+
     [ObservableProperty]
     private string _npuPercentText = "—";
 
@@ -133,32 +136,103 @@ public sealed partial class OverviewViewModel(
     [ObservableProperty]
     private string _modelDirectory = "—";
 
-    public bool IsNpuAvailable { get; private set; }
-
     // ---------------------------------------------------------------- loading
+
+    private Task? _versionTask;
+    private Task? _hardwareTask;
 
     protected override async Task OnFirstActivateAsync(CancellationToken cancellationToken)
     {
-        await Task.WhenAll(
-            LoadModelsAsync(cancellationToken),
-            LoadVersionAsync(cancellationToken),
-            LoadHardwareAsync(cancellationToken)).ConfigureAwait(true);
+        try
+        {
+            await LoadModelsAsync(cancellationToken).ConfigureAwait(true);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        StartAuxiliaryLoads(cancellationToken);
     }
 
     protected override async Task OnReactivateAsync(CancellationToken cancellationToken)
     {
         // The catalogue is cached, so a download completed on another page is
         // picked up here without spawning flm list again.
-        await LoadModelsAsync(cancellationToken).ConfigureAwait(true);
-        await LoadHardwareAsync(cancellationToken).ConfigureAwait(true);
+        try
+        {
+            await LoadModelsAsync(cancellationToken).ConfigureAwait(true);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        // The local/remote version check is cheap and bounded, and the validation
+        // report has a TTL, so both refresh without blocking the page transition.
+        StartAuxiliaryLoads(cancellationToken);
     }
 
     [RelayCommand]
     private async Task RefreshAsync()
     {
-        await LoadModelsAsync(default).ConfigureAwait(true);
-        await LoadVersionAsync(default).ConfigureAwait(true);
-        await LoadHardwareAsync(default).ConfigureAwait(true);
+        try
+        {
+            await LoadModelsAsync(default).ConfigureAwait(true);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+
+        StartAuxiliaryLoads(default, forceHardware: true);
+    }
+
+    /// <summary>
+    /// The GitHub version check and <c>flm validate</c> must never delay the
+    /// dashboard becoming usable. These helpers catch every exception so the
+    /// fire-and-forget tasks are always observed.
+    /// </summary>
+    private void StartAuxiliaryLoads(CancellationToken cancellationToken, bool forceHardware = false)
+    {
+        if (forceHardware || _versionTask is null || _versionTask.IsCompleted)
+        {
+            _versionTask = LoadVersionSafeAsync(cancellationToken);
+        }
+
+        if (forceHardware || _hardwareTask is null || _hardwareTask.IsCompleted)
+        {
+            _hardwareTask = LoadHardwareSafeAsync(forceHardware, cancellationToken);
+        }
+    }
+
+    private async Task LoadVersionSafeAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await LoadVersionAsync(cancellationToken).ConfigureAwait(true);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Overview could not check the FLM Core version");
+        }
+    }
+
+    private async Task LoadHardwareSafeAsync(bool force, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await LoadHardwareAsync(force, cancellationToken).ConfigureAwait(true);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Overview could not validate the NPU stack");
+        }
     }
 
     private async Task LoadModelsAsync(CancellationToken cancellationToken)
@@ -170,6 +244,11 @@ public sealed partial class OverviewViewModel(
             // Shared and cached: the dashboard and the other pages agree on one
             // snapshot, and reopening it costs nothing.
             var models = await catalog.GetAsync(cancellationToken: cancellationToken).ConfigureAwait(true);
+            if (models.Count == 0 && catalog.LastError is { Length: > 0 } lastError)
+            {
+                logger.LogWarning("Overview could not read the catalogue: {Error}", lastError);
+            }
+
             CatalogCount = models.Count;
             RebuildLaunchSlots();
 
@@ -188,23 +267,63 @@ public sealed partial class OverviewViewModel(
 
     private async Task LoadVersionAsync(CancellationToken cancellationToken)
     {
-        var locator = new FlmLocator(Microsoft.Extensions.Logging.Abstractions.NullLogger<FlmLocator>.Instance);
-        InstallLocation = locator.ExecutablePath ?? "未安装";
+        try
+        {
+            var locator = new FlmLocator(Microsoft.Extensions.Logging.Abstractions.NullLogger<FlmLocator>.Instance);
+            InstallLocation = locator.ExecutablePath ?? "未安装";
 
-        var check = await updates.CheckAsync(cancellationToken).ConfigureAwait(true);
-        InstalledVersion = check.InstalledVersion is { } v ? $"v{v}" : "未检测到";
-        HasUpdate = check.UpdateAvailable;
-        UpdateAvailableVersion = check.UpdateAvailable ? check.Latest?.Version : null;
+            var check = await updates.CheckAsync(cancellationToken).ConfigureAwait(true);
+            if (check.InstalledVersion is { Length: > 0 } installed)
+            {
+                InstalledVersion = $"v{installed}";
+            }
+            else if (InstalledVersion == "—")
+            {
+                InstalledVersion = "未检测到";
+            }
+
+            if (check.Error is { Length: > 0 } error)
+            {
+                logger.LogWarning("FLM Core update check failed: {Error}", error);
+                return;
+            }
+
+            HasUpdate = check.UpdateAvailable;
+            UpdateAvailableVersion = check.UpdateAvailable ? check.Latest?.Version : null;
+        }
+        catch (OperationCanceledException)
+        {
+            // Cancelled by shutdown or a superseding navigation; keep the last values.
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "FLM Core version check failed");
+            if (InstalledVersion == "—")
+            {
+                InstalledVersion = "未检测到";
+            }
+        }
     }
 
-    private async Task LoadHardwareAsync(CancellationToken cancellationToken)
+    private async Task LoadHardwareAsync(bool force, CancellationToken cancellationToken)
     {
-        // Cached: this used to spawn a process on every visit to the dashboard.
-        var report = await validation.GetAsync(cancellationToken: cancellationToken).ConfigureAwait(true);
-        if (report is not null)
+        try
         {
-            PlatformSummary = report.Summary;
-            NpuReady = report.Ready;
+            // Cached with a TTL; a manual refresh forces a new `flm validate`.
+            var report = await validation.GetAsync(force, cancellationToken).ConfigureAwait(true);
+            if (report is not null)
+            {
+                PlatformSummary = report.Summary;
+                NpuReady = report.Ready;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Cancelled by shutdown or a superseding navigation; keep the last report.
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "NPU validation failed");
         }
     }
 
@@ -214,7 +333,6 @@ public sealed partial class OverviewViewModel(
         _npuName = metrics.NpuName;
         if (metrics.NpuPercent is { } npu)
         {
-            IsNpuAvailable = true;
             HasNpuUtilization = true;
             NpuLabel = "NPU 负载";
             NpuPercent = npu;
@@ -222,7 +340,6 @@ public sealed partial class OverviewViewModel(
         }
         else if (metrics.NpuPresent)
         {
-            IsNpuAvailable = true;
             HasNpuUtilization = false;
             NpuLabel = "NPU 状态";
             NpuPercent = 0;
@@ -230,7 +347,6 @@ public sealed partial class OverviewViewModel(
         }
         else
         {
-            IsNpuAvailable = _npuAvailable;
             HasNpuUtilization = false;
             NpuLabel = "NPU 状态";
             NpuPercent = 0;
@@ -300,6 +416,8 @@ public sealed partial class OverviewViewModel(
     public void SyncServerState(ServerState state, ServeSettings? settings)
     {
         IsServerUp = state == ServerState.Running;
+        IsStartingService = state == ServerState.Starting;
+        IsStoppingService = state == ServerState.Stopping;
         LaunchHint = state switch
         {
             ServerState.Running => settings is null ? "服务运行中" : settings.ToCommandLine(),
@@ -320,7 +438,12 @@ public sealed partial class OverviewViewModel(
 
         ServerHealthy = state == ServerState.Running;
         ServerEndpoint = settings is null ? "—" : $"{settings.Host}:{settings.Port}";
+        UpdateCanStartService();
     }
+
+    /// <summary>False until a serve command exists, so the card can drop an
+    /// address pill that would otherwise just contain a dash.</summary>
+    public bool HasServerEndpoint => ServerEndpoint is not (null or "" or "—");
 
     // ---------------------------------------------------------------- launcher
 
@@ -340,6 +463,18 @@ public sealed partial class OverviewViewModel(
     /// <summary>True while the serve process is up; drives the launcher buttons.</summary>
     [ObservableProperty]
     private bool _isServerUp;
+
+    /// <summary>True while the server process is starting up.</summary>
+    [ObservableProperty]
+    private bool _isStartingService;
+
+    /// <summary>True while the server process is shutting down.</summary>
+    [ObservableProperty]
+    private bool _isStoppingService;
+
+    /// <summary>Whether the launcher's stop button is offered (running or starting).</summary>
+    [ObservableProperty]
+    private bool _canStopService;
 
     /// <summary>Rebuilds the slots from the shared catalogue.</summary>
     private void RebuildLaunchSlots()
@@ -394,8 +529,8 @@ public sealed partial class OverviewViewModel(
     /// </summary>
     private static readonly LaunchSlotDefinition[] LaunchSlotDefinitions =
     [
-        new("llm", "对话", "model", "含视觉与翻译模型",
-            list => list.Where(m => m.Kind is FlmModelKind.Llm or FlmModelKind.Vlm)),
+        new("llm", "对话", "model", "含视觉模型",
+            list => list.Where(m => (m.Kind is FlmModelKind.Llm or FlmModelKind.Vlm) && !m.IsTranslation)),
         new("asr", "语音转写", "-a", "Whisper、R2T2",
             list => list.Where(m => m.IsSpeechRecognition)),
         new("embed", "向量嵌入", "-e", "/v1/embeddings",
@@ -406,8 +541,15 @@ public sealed partial class OverviewViewModel(
 
     private void UpdateCanStartService()
     {
-        CanStartService = LaunchSlots.Any(s => s.SelectedChoice is { IsNone: false });
+        var hasSelection = LaunchSlots.Any(s => s.SelectedChoice is { IsNone: false });
+        CanStartService = hasSelection
+                          && !IsServerUp
+                          && !IsStartingService
+                          && !IsStoppingService
+                          && (serverHost.State is ServerState.Stopped or ServerState.Failed);
+        CanStopService = serverHost.State is (ServerState.Running or ServerState.Starting);
         StartServiceCommand.NotifyCanExecuteChanged();
+        StopServiceCommand.NotifyCanExecuteChanged();
     }
 
     [RelayCommand(CanExecute = nameof(CanStartService))]
@@ -427,6 +569,7 @@ public sealed partial class OverviewViewModel(
         };
 
         IsStartingService = true;
+        UpdateCanStartService();
         try
         {
             var ok = await serverHost.StartAsync(settings).ConfigureAwait(true);
@@ -435,24 +578,66 @@ public sealed partial class OverviewViewModel(
             {
                 LaunchHint = "服务运行中 · " + settings.ToCommandLine();
             }
+            else if (serverHost.State == ServerState.Stopped)
+            {
+                LaunchHint = "启动已取消";
+            }
             else
             {
                 LaunchHint = "启动失败，详情见「服务与 API」的日志";
             }
         }
+        catch (OperationCanceledException)
+        {
+            LaunchHint = "启动已取消";
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Failed to start the FLM server from the overview");
+            LaunchHint = "启动失败，详情见「服务与 API」的日志";
+        }
         finally
         {
-            IsStartingService = false;
+            SyncHostStateFlags();
             UpdateCanStartService();
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanStopService))]
     private async Task StopServiceAsync()
     {
-        await serverHost.StopAsync().ConfigureAwait(true);
-        LaunchHint = "服务已停止";
-        UpdateCanStartService();
+        if (!CanStopService)
+        {
+            return;
+        }
+
+        try
+        {
+            await serverHost.StopAsync().ConfigureAwait(true);
+            LaunchHint = "服务已停止";
+        }
+        catch (OperationCanceledException)
+        {
+            LaunchHint = "停止已取消";
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Failed to stop the FLM server from the overview");
+            LaunchHint = "停止失败，详情见「服务与 API」的日志";
+        }
+        finally
+        {
+            SyncHostStateFlags();
+            UpdateCanStartService();
+        }
+    }
+
+    private void SyncHostStateFlags()
+    {
+        var state = serverHost.State;
+        IsServerUp = state == ServerState.Running;
+        IsStartingService = state == ServerState.Starting;
+        IsStoppingService = state == ServerState.Stopping;
     }
 
     [RelayCommand]
@@ -460,9 +645,6 @@ public sealed partial class OverviewViewModel(
 
     /// <summary>Set by the shell so the launcher can jump to the server page.</summary>
     public Action? NavigateToServer { get; set; }
-
-    [ObservableProperty]
-    private bool _isStartingService;
 
     /// <summary>Appends a line to the activity feed, keeping it short.</summary>
     public void RecordActivity(string line)

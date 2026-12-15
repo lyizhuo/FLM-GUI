@@ -2,6 +2,7 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:controls="clr-namespace:FlmConsole.App.Controls"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              mc:Ignorable="d"
              d:DesignHeight="800" d:DesignWidth="1100"
@@ -17,17 +18,11 @@
         </Grid.RowDefinitions>
 
         <!-- ============================================ main area -->
-        <Grid Grid.Row="0">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="*" />
-            </Grid.ColumnDefinitions>
-
-            <!-- ================ input card -->
-            <Border Grid.Column="0"
-                    Style="{StaticResource Card}"
-                    Margin="0,0,10,0"
-                    VerticalAlignment="Top">
+        <controls:ResponsiveColumns Grid.Row="0" Breakpoint="760" Gap="14">
+            <Grid>
+                <!-- ================ input card -->
+                <Border Style="{StaticResource Card}"
+                        VerticalAlignment="Top">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
@@ -35,7 +30,7 @@
                     </Grid.RowDefinitions>
 
                     <Border Padding="16,13" BorderBrush="{DynamicResource BorderSoftBrush}" BorderThickness="0,0,0,1">
-                        <Grid>
+                        <controls:ResponsiveGrid MinItemWidth="260" Gap="10">
                             <StackPanel>
                                 <TextBlock Text="音频转写" Style="{StaticResource H2Text}" />
                                 <TextBlock Text="上传音频文件，结果可导出"
@@ -43,9 +38,10 @@
                                            Margin="0,2,0,0" />
                             </StackPanel>
 
-                            <ComboBox HorizontalAlignment="Right"
+                            <ComboBox HorizontalAlignment="Stretch"
                                       VerticalAlignment="Center"
-                                      Width="200"
+                                      MinWidth="180"
+                                      IsEnabled="{Binding IsTranscribing, Converter={StaticResource InverseBool}}"
                                       Style="{StaticResource SelectInput}"
                                       ItemContainerStyle="{StaticResource SelectItem}"
                                       ItemsSource="{Binding AsrModels}"
@@ -55,17 +51,17 @@
                                         <StackPanel Orientation="Horizontal">
                                             <TextBlock Text="{Binding Tag}"
                                                        FontFamily="{StaticResource MonoFont}"
-                                                       FontSize="11.5" />
+                                                       FontSize="12.5" />
                                             <TextBlock Text="流式"
                                                        Margin="6,0,0,0"
-                                                       FontSize="10"
+                                                       FontSize="11.5"
                                                        Foreground="{DynamicResource AmberBrush}"
                                                        Visibility="{Binding SupportsStreamingTranscription, Converter={StaticResource BoolToVisibility}}" />
                                         </StackPanel>
                                     </DataTemplate>
                                 </ComboBox.ItemTemplate>
                             </ComboBox>
-                        </Grid>
+                        </controls:ResponsiveGrid>
                     </Border>
 
                     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Style="{StaticResource SlimScrollViewer}">
@@ -95,7 +91,7 @@
                                                    Foreground="{DynamicResource AccentBrush}" />
                                     </Border>
                                     <TextBlock Text="拖入音频文件，或点击选择"
-                                               FontSize="13"
+                                               FontSize="14"
                                                FontWeight="SemiBold"
                                                HorizontalAlignment="Center"
                                                Margin="0,9,0,0"
@@ -136,7 +132,7 @@
 
                                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                         <TextBlock Text="{Binding AudioFileName}"
-                                                   FontSize="12.5"
+                                                   FontSize="13.5"
                                                    FontWeight="SemiBold"
                                                    TextTrimming="CharacterEllipsis"
                                                    Foreground="{DynamicResource TextStrongBrush}" />
@@ -163,6 +159,7 @@
                                 <StackPanel Grid.Column="0">
                                     <TextBlock Text="语言" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
                                     <ComboBox Style="{StaticResource SelectInput}"
+                                              IsEnabled="{Binding IsTranscribing, Converter={StaticResource InverseBool}}"
                                               ItemContainerStyle="{StaticResource SelectItem}"
                                               ItemsSource="{Binding LanguageOptions}"
                                               SelectedItem="{Binding Language}" />
@@ -171,6 +168,7 @@
                                 <StackPanel Grid.Column="2">
                                     <TextBlock Text="输出格式" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
                                     <ComboBox Style="{StaticResource SelectInput}"
+                                              IsEnabled="{Binding IsTranscribing, Converter={StaticResource InverseBool}}"
                                               ItemContainerStyle="{StaticResource SelectItem}"
                                               ItemsSource="{Binding FormatOptions}"
                                               SelectedItem="{Binding ResponseFormat}" />
@@ -186,11 +184,13 @@
 
                                 <TextBox Grid.Column="0"
                                          Style="{StaticResource MonoInput}"
+                                         IsEnabled="{Binding IsTranscribing, Converter={StaticResource InverseBool}}"
                                          Text="{Binding OutputDirectory}" />
                                 <Button Grid.Column="1"
                                         Style="{StaticResource SmallButton}"
                                         Content="浏览"
                                         Command="{Binding BrowseOutputDirectoryCommand}"
+                                        IsEnabled="{Binding IsTranscribing, Converter={StaticResource InverseBool}}"
                                         Margin="8,0,0,0" />
                             </Grid>
                             <TextBlock Text="留空则每次导出时询问；设置后每次转写完成自动写入该目录，同名文件自动加序号"
@@ -200,26 +200,27 @@
 
                             <TextBlock Text="上下文 / 热词（可选）" Style="{StaticResource MutedText}" Margin="0,12,0,4" />
                             <TextBox Style="{StaticResource TextInput}"
+                                     IsEnabled="{Binding IsTranscribing, Converter={StaticResource InverseBool}}"
                                      Text="{Binding HotWords, UpdateSourceTrigger=PropertyChanged}" />
 
                             <!-- streaming -->
                             <CheckBox Style="{StaticResource SwitchToggle}"
                                       IsChecked="{Binding StreamEnabled}"
-                                      IsEnabled="{Binding CanStream}"
+                                      IsEnabled="{Binding CanToggleStreaming}"
                                       Margin="0,14,0,0">
                                 <TextBlock Text="{Binding StreamHint}"
-                                           FontSize="12.5"
+                                           FontSize="13.5"
                                            Foreground="{DynamicResource TextBrush}" />
                             </CheckBox>
 
                             <StackPanel Margin="0,10,0,0"
-                                        IsEnabled="{Binding StreamEnabled}"
+                                        IsEnabled="{Binding CanEditChunkSize}"
                                         Visibility="{Binding CanStream, Converter={StaticResource BoolToVisibility}}">
                                 <Grid>
                                     <TextBlock Text="分块大小" Style="{StaticResource MutedText}" />
                                     <TextBlock HorizontalAlignment="Right"
                                                FontFamily="{StaticResource MonoFont}"
-                                               FontSize="11.5"
+                                               FontSize="12.5"
                                                Foreground="{DynamicResource TextMutedBrush}"
                                                Text="{Binding ChunkSizeMs, StringFormat={}{0} ms}" />
                                 </Grid>
@@ -250,7 +251,7 @@
                                         Command="{Binding TranscribeCommand}"
                                         Visibility="{Binding IsTranscribing, Converter={StaticResource InverseBoolToVisibility}}">
                                     <StackPanel Orientation="Horizontal">
-                                        <TextBlock Text="&#xE768;" FontFamily="Segoe MDL2 Assets" FontSize="12" VerticalAlignment="Center" />
+                                        <TextBlock Text="&#xE768;" FontFamily="Segoe MDL2 Assets" FontSize="13" VerticalAlignment="Center" />
                                         <TextBlock Text="开始转写" Margin="7,0,0,0" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </Button>
@@ -271,10 +272,11 @@
                         </StackPanel>
                     </ScrollViewer>
                 </Grid>
-            </Border>
+                </Border>
+            </Grid>
 
             <!-- ================ result card -->
-            <Border Grid.Column="1" Style="{StaticResource Card}" MinHeight="420" MaxHeight="540">
+            <Border Style="{StaticResource Card}" MinHeight="420">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
@@ -293,25 +295,21 @@
                                 <Button Style="{StaticResource SmallIconButton}"
                                         Command="{Binding CopyTranscriptCommand}"
                                         ToolTip="复制">
-                                    <TextBlock Text="&#xE8C8;" FontFamily="Segoe MDL2 Assets" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" />
+                                    <TextBlock Text="&#xE8C8;" FontFamily="Segoe MDL2 Assets" FontSize="13" Foreground="{DynamicResource TextMutedBrush}" />
                                 </Button>
                                 <Button Style="{StaticResource SmallIconButton}"
                                         Command="{Binding ExportTranscriptCommand}"
                                         ToolTip="导出">
-                                    <TextBlock Text="&#xE898;" FontFamily="Segoe MDL2 Assets" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" />
+                                    <TextBlock Text="&#xE898;" FontFamily="Segoe MDL2 Assets" FontSize="13" Foreground="{DynamicResource TextMutedBrush}" />
                                 </Button>
                             </StackPanel>
                         </Grid>
                     </Border>
 
-                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Style="{StaticResource SlimScrollViewer}">
+                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto"
+                                  MaxHeight="540"
+                                  Style="{StaticResource SlimScrollViewer}">
                         <Grid Margin="16,14">
-                            <TextBlock Text="转写文本会显示在这里。选择 R2T2 并开启流式时，文字会逐步追加（只增不改）。"
-                                       Style="{StaticResource FaintText}"
-                                       TextWrapping="Wrap"
-                                       VerticalAlignment="Top"
-                                       Visibility="{Binding HasResult, Converter={StaticResource InverseBoolToVisibility}}" />
-
                             <TextBlock Text="{Binding Transcript}"
                                        FontSize="14"
                                        LineHeight="25"
@@ -337,10 +335,10 @@
                     </Border>
                 </Grid>
             </Border>
-        </Grid>
+        </controls:ResponsiveColumns>
 
         <!-- ============================================ history -->
-        <Border Grid.Row="1" Style="{StaticResource Card}" Margin="0,12,0,0" MaxHeight="190">
+        <Border Grid.Row="1" Style="{StaticResource Card}" Margin="0,12,0,0">
             <StackPanel>
                 <Border Padding="16,12" BorderBrush="{DynamicResource BorderSoftBrush}" BorderThickness="0,0,0,1">
                     <TextBlock Text="转写历史" Style="{StaticResource H2Text}" />
@@ -367,22 +365,22 @@
                                     <TextBlock Grid.Column="0"
                                                Text="{Binding FileName}"
                                                FontFamily="{StaticResource MonoFont}"
-                                               FontSize="11.5"
+                                               FontSize="12.5"
                                                TextTrimming="CharacterEllipsis"
                                                Foreground="{DynamicResource TextBrush}" />
                                     <TextBlock Grid.Column="1"
                                                Text="{Binding Model}"
                                                FontFamily="{StaticResource MonoFont}"
-                                               FontSize="11"
+                                               FontSize="12"
                                                Foreground="{DynamicResource TextMutedBrush}" />
                                     <TextBlock Grid.Column="2"
                                                Text="{Binding Language}"
-                                               FontSize="11"
+                                               FontSize="12"
                                                Foreground="{DynamicResource TextMutedBrush}" />
                                     <TextBlock Grid.Column="3"
                                                Text="{Binding Timestamp}"
                                                HorizontalAlignment="Right"
-                                               FontSize="11"
+                                               FontSize="12"
                                                Foreground="{DynamicResource TextFaintBrush}" />
                                 </Grid>
                             </DataTemplate>

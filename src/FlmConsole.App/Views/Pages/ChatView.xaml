@@ -20,82 +20,99 @@
                         Padding="14,11"
                         BorderBrush="{DynamicResource BorderSoftBrush}"
                         BorderThickness="0,0,0,1">
+                    <!-- A star column for the picker keeps the row from
+                         overflowing, and every other control hugs its content
+                         instead of being stretched into an equal cell. The
+                         model's own switches sit next to it; session actions
+                         stay on the right. -->
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
 
-                        <Grid Grid.Column="0" Width="210">
+                        <Grid Grid.Column="0" MaxWidth="300" MinWidth="180" HorizontalAlignment="Left">
                             <ComboBox Style="{StaticResource SelectInput}"
                                       ItemContainerStyle="{StaticResource SelectItem}"
                                       ItemsSource="{Binding ChatModels}"
                                       SelectedItem="{Binding SelectedModel}"
                                       ItemTemplate="{StaticResource ModelTagTemplate}"
+                                      MinWidth="180"
+                                      IsEnabled="{Binding IsGenerating, Converter={StaticResource InverseBool}}"
                                       Visibility="{Binding HasChatModels, Converter={StaticResource BoolToVisibility}}" />
 
                             <!-- A blank combo reads as a rendering bug; state the
                                  reason in place of the picker instead. -->
-                            <Border Height="32"
+                            <Border Height="34"
                                     CornerRadius="6"
-                                    Padding="9,0"
+                                    Padding="12,0"
                                     Background="{DynamicResource BgSubtleBrush}"
                                     BorderBrush="{DynamicResource BorderBrush}"
                                     BorderThickness="1"
                                     Visibility="{Binding HasChatModels, Converter={StaticResource InverseBoolToVisibility}}">
                                 <TextBlock Text="无可用对话模型"
-                                           FontSize="12.5"
+                                           FontSize="13.5"
                                            VerticalAlignment="Center"
                                            Foreground="{DynamicResource TextFaintBrush}" />
                             </Border>
                         </Grid>
 
-                        <Border Grid.Column="1"
-                                Style="{StaticResource PillBorder}"
-                                Background="{DynamicResource GreenBgBrush}"
-                                BorderBrush="{DynamicResource GreenBorderBrush}"
-                                Margin="8,0,0,0"
-                                Visibility="{Binding ServerReady, Converter={StaticResource BoolToVisibility}}">
-                            <TextBlock Text="服务就绪" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource GreenBrush}" />
-                        </Border>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Border Style="{StaticResource PillBorder}"
+                                    Background="{DynamicResource GreenBgBrush}"
+                                    BorderBrush="{DynamicResource GreenBorderBrush}"
+                                    Margin="8,0,0,0"
+                                    VerticalAlignment="Center"
+                                    Visibility="{Binding ServerReady, Converter={StaticResource BoolToVisibility}}">
+                                <TextBlock Text="服务就绪" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource GreenBrush}" />
+                            </Border>
 
-                        <!-- thinking switch -->
-                        <CheckBox Grid.Column="3"
-                                  Style="{StaticResource SwitchToggle}"
-                                  IsChecked="{Binding ThinkingEnabled}"
-                                  IsEnabled="{Binding SupportsThinking}"
-                                  VerticalAlignment="Center"
-                                  Margin="0,0,10,0">
-                            <TextBlock Text="思考模式" FontSize="12" Foreground="{DynamicResource TextBrush}" />
-                        </CheckBox>
+                            <Border Style="{StaticResource PillBorder}"
+                                    Background="{DynamicResource AmberBgBrush}"
+                                    BorderBrush="{DynamicResource AmberBorderBrush}"
+                                    Margin="8,0,0,0"
+                                    VerticalAlignment="Center"
+                                    ToolTip="每次请求都会重新开始，不保留上一轮对话"
+                                    Visibility="{Binding ShowSingleTurnBadge, Converter={StaticResource BoolToVisibility}}">
+                                <TextBlock Text="单轮" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource AmberBrush}" />
+                            </Border>
 
-                        <!-- sampling parameters -->
-                        <Button Grid.Column="4"
-                                Style="{StaticResource SmallButton}"
-                                Command="{Binding ToggleParametersCommand}"
-                                Margin="0,0,6,0">
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="采样参数" VerticalAlignment="Center" />
-                                <Border Background="{DynamicResource BgSubtleBrush}"
-                                        CornerRadius="8"
-                                        Padding="5,1"
-                                        Margin="6,0,0,0">
-                                    <TextBlock Text="{Binding Parameters.BadgeText}"
-                                               FontSize="10"
-                                               FontWeight="SemiBold"
-                                               Foreground="{DynamicResource TextMutedBrush}" />
-                                </Border>
-                            </StackPanel>
-                        </Button>
+                            <!-- thinking switch -->
+                            <CheckBox Style="{StaticResource SwitchToggle}"
+                                      IsChecked="{Binding ThinkingEnabled}"
+                                      IsEnabled="{Binding SupportsThinking}"
+                                      VerticalAlignment="Center"
+                                      Margin="10,0,0,0">
+                                <TextBlock Text="思考模式" FontSize="13" Foreground="{DynamicResource TextBrush}" />
+                            </CheckBox>
+                        </StackPanel>
 
-                        <Button Grid.Column="5"
-                                Style="{StaticResource GhostButton}"
-                                Content="清空"
-                                Command="{Binding ClearConversationCommand}" />
+                        <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button
+                                    Style="{StaticResource SmallButton}"
+                                    Command="{Binding ToggleParametersCommand}"
+                                    Margin="8,0,6,0">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="采样参数" VerticalAlignment="Center" />
+                                    <Border Background="{DynamicResource BgSubtleBrush}"
+                                            CornerRadius="8"
+                                            Padding="5,1"
+                                            Margin="6,0,0,0">
+                                        <TextBlock Text="{Binding Parameters.BadgeText}"
+                                                   FontSize="11.5"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextMutedBrush}" />
+                                    </Border>
+                                </StackPanel>
+                            </Button>
+
+                            <Button
+                                    Style="{StaticResource GhostButton}"
+                                    Content="清空"
+                                    Command="{Binding ClearConversationCommand}" />
+                        </StackPanel>
                     </Grid>
                 </Border>
 
@@ -115,13 +132,13 @@
                                        HorizontalAlignment="Center"
                                        Foreground="{DynamicResource TextFaintBrush}" />
                             <TextBlock Text="开始一段对话"
-                                       FontSize="13"
+                                       FontSize="14"
                                        FontWeight="SemiBold"
                                        HorizontalAlignment="Center"
                                        Margin="0,10,0,0"
                                        Foreground="{DynamicResource TextBrush}" />
 
-                            <TextBlock Text="服务未运行，请先到「总览」启动服务"
+                            <TextBlock Text="服务未运行 · 发送时自动启动"
                                        Style="{StaticResource FaintText}"
                                        HorizontalAlignment="Center"
                                        Margin="0,4,0,0"
@@ -137,7 +154,7 @@
                                     MaxWidth="380"
                                     Visibility="{Binding ModelHint, Converter={StaticResource StringNotEmptyToVisibility}}">
                                 <TextBlock Text="{Binding ModelHint}"
-                                           FontSize="11.5"
+                                           FontSize="12.5"
                                            TextWrapping="Wrap"
                                            Foreground="{DynamicResource AmberBrush}" />
                             </Border>
@@ -172,7 +189,7 @@
                                                 </Style>
                                             </Border.Style>
                                             <TextBlock Text="{Binding Avatar}"
-                                                       FontSize="10"
+                                                       FontSize="11.5"
                                                        FontWeight="Bold"
                                                        HorizontalAlignment="Center"
                                                        VerticalAlignment="Center"
@@ -187,7 +204,7 @@
                                                     Margin="0,0,0,6"
                                                     Visibility="{Binding HasReasoning, Converter={StaticResource BoolToVisibility}}">
                                                 <TextBlock Text="{Binding Reasoning}"
-                                                           FontSize="11.5"
+                                                           FontSize="12.5"
                                                            FontStyle="Italic"
                                                            TextWrapping="Wrap"
                                                            Foreground="{DynamicResource TextSoftBrush}" />
@@ -211,7 +228,7 @@
                                                     </Style>
                                                 </Border.Style>
                                                 <TextBlock Text="{Binding Text}"
-                                                           FontSize="13"
+                                                           FontSize="14"
                                                            LineHeight="21"
                                                            TextWrapping="Wrap">
                                                     <TextBlock.Style>
@@ -226,6 +243,12 @@
                                                     </TextBlock.Style>
                                                 </TextBlock>
                                             </Border>
+
+                                            <!-- stopped / failed marker: display only, never sent as history -->
+                                            <TextBlock Text="{Binding Marker}"
+                                                       Style="{StaticResource FaintText}"
+                                                       Margin="2,5,0,0"
+                                                       Visibility="{Binding Marker, Converter={StaticResource StringNotEmptyToVisibility}}" />
 
                                             <!-- stats -->
                                             <TextBlock Text="{Binding Stats}"
@@ -252,7 +275,7 @@
                             <TextBlock Text="{Binding ContextUsage}"
                                        HorizontalAlignment="Right"
                                        FontFamily="{StaticResource MonoFont}"
-                                       FontSize="10.5"
+                                       FontSize="12"
                                        Foreground="{DynamicResource TextFaintBrush}" />
                         </Grid>
 
@@ -274,8 +297,9 @@
 
                                 <TextBlock Text="输入消息…"
                                            IsHitTestVisible="False"
-                                           Margin="11,8,0,0"
-                                           FontSize="12.5"
+                                           Margin="12,7,0,0"
+                                           FontSize="13.5"
+                                           LineHeight="19"
                                            VerticalAlignment="Top"
                                            Foreground="{DynamicResource TextFaintBrush}">
                                     <TextBlock.Style>
@@ -312,7 +336,7 @@
                                     Command="{Binding StopGenerationCommand}"
                                     ToolTip="停止"
                                     Visibility="{Binding IsGenerating, Converter={StaticResource BoolToVisibility}}">
-                                <TextBlock Text="&#xE71A;" FontFamily="Segoe MDL2 Assets" FontSize="13" />
+                                <TextBlock Text="&#xE71A;" FontFamily="Segoe MDL2 Assets" FontSize="14" />
                             </Button>
                         </Grid>
                     </StackPanel>
@@ -348,11 +372,11 @@
 
                     <Border Padding="13,11" BorderBrush="{DynamicResource BorderSoftBrush}" BorderThickness="0,0,0,1">
                         <Grid>
-                            <TextBlock Text="采样参数" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextStrongBrush}" />
+                            <TextBlock Text="采样参数" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextStrongBrush}" />
                             <Button HorizontalAlignment="Right"
                                     Style="{StaticResource SmallIconButton}"
                                     Command="{Binding CloseParametersCommand}">
-                                <TextBlock Text="&#xE711;" FontFamily="Segoe MDL2 Assets" FontSize="10" Foreground="{DynamicResource TextMutedBrush}" />
+                                <TextBlock Text="&#xE711;" FontFamily="Segoe MDL2 Assets" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
                             </Button>
                         </Grid>
                     </Border>
@@ -365,7 +389,7 @@
                                 <TextBlock HorizontalAlignment="Right"
                                            Text="{Binding Parameters.Temperature, StringFormat={}{0:0.00}}"
                                            FontFamily="{StaticResource MonoFont}"
-                                           FontSize="11.5"
+                                           FontSize="12.5"
                                            Foreground="{DynamicResource TextBrush}" />
                             </Grid>
                             <Slider Style="{StaticResource ParameterSlider}"
@@ -381,7 +405,7 @@
                                 <TextBlock HorizontalAlignment="Right"
                                            Text="{Binding Parameters.TopP, StringFormat={}{0:0.00}}"
                                            FontFamily="{StaticResource MonoFont}"
-                                           FontSize="11.5"
+                                           FontSize="12.5"
                                            Foreground="{DynamicResource TextBrush}" />
                             </Grid>
                             <Slider Style="{StaticResource ParameterSlider}"
@@ -397,7 +421,7 @@
                                 <TextBlock HorizontalAlignment="Right"
                                            Text="{Binding Parameters.TopK}"
                                            FontFamily="{StaticResource MonoFont}"
-                                           FontSize="11.5"
+                                           FontSize="12.5"
                                            Foreground="{DynamicResource TextBrush}" />
                             </Grid>
                             <Slider Style="{StaticResource ParameterSlider}"

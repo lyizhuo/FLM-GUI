@@ -25,7 +25,7 @@ public partial class MainWindow : Window
 
     private void OnClose(object sender, RoutedEventArgs e) => Close();
 
-    /// <summary>Cycles the rail card between NPU, iGPU and memory.</summary>
+    /// <summary>Cycles the rail card between NPU, CPU and memory.</summary>
     private void OnCyclePerfMetric(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
         if (DataContext is ViewModels.MainViewModel vm)
@@ -47,6 +47,14 @@ public partial class MainWindow : Window
         if (DataContext is ViewModels.MainViewModel vm)
         {
             vm.OpenDownloadActivityCommand.Execute(null);
+        }
+    }
+
+    private void OnUpdateActivityClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (DataContext is ViewModels.MainViewModel vm)
+        {
+            vm.OpenUpdateActivityCommand.Execute(null);
         }
     }
 
@@ -72,7 +80,7 @@ public partial class MainWindow : Window
         {
             chrome.ResizeBorderThickness = maximized
                 ? new Thickness(0)
-                : new Thickness(Padding.Left > 0 ? 6 : 6);
+                : new Thickness(6);
         }
     }
 }

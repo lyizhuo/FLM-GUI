@@ -69,26 +69,133 @@ public sealed record FlmModel
     public bool HasLabel(string label) =>
         Labels.Contains(label, StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// A dedicated single-turn model: every request starts from a clean KV
+    /// state and FLM rejects any request that carries an assistant message.
+    /// The translation models carry both labels.
+    /// </summary>
+    public bool IsSingleTurn => HasLabel("single-turn");
+
+    /// <summary>
+    /// A dedicated translation model (Hy-MT2/Hy-MT3). It belongs on the
+    /// translation page, never in the chat model picker.
+    /// </summary>
+    public bool IsTranslation => HasLabel("translation");
+
+    // The MB format rounds to whole megabytes, so values close to a gigabyte
+    // would print "1000 MB"; switch to GB before that rounding point.
+    private const long SizeGbThresholdBytes = 999_500_000;
+
     public string SizeDisplay => SizeBytes switch
     {
         <= 0 => "—",
-        < 1_000_000_000 => $"{SizeBytes / 1_000_000d:0} MB",
+        < SizeGbThresholdBytes => $"{SizeBytes / 1_000_000d:0} MB",
         _ => $"{SizeBytes / 1_000_000_000d:0.0} GB",
     };
 
     public string ContextDisplay => ContextLength switch
     {
         <= 0 => "—",
+        >= 1_048_576 => FormatMillions(ContextLength),
         _ when ContextLength % 1024 == 0 => $"{ContextLength / 1024}K",
         _ => $"{ContextLength / 1000d:0.#}K",
     };
+
+    private static string FormatMillions(int contextLength) => contextLength % 1_048_576 == 0
+        ? $"{contextLength / 1_048_576}M"
+        : $"{contextLength / 1_000_000d:0.#}M";
+
+    /// <summary>
+    /// Value equality: the label and file lists are part of the model's
+    /// identity, so two records built from the same catalog entry must compare
+    /// equal even though their lists are different instances.
+    /// </summary>
+    public bool Equals(FlmModel? other)
+    {
+        if (ReferenceEquals(this, other))
+        {
+            return true;
+        }
+
+        if (other is null)
+        {
+            return false;
+        }
+
+        var files = Files ?? Array.Empty<string>();
+        var labels = Labels ?? Array.Empty<string>();
+        var otherFiles = other.Files ?? Array.Empty<string>();
+        var otherLabels = other.Labels ?? Array.Empty<string>();
+
+        return
+               string.Equals(Tag, other.Tag, StringComparison.Ordinal) &&
+               string.Equals(Name, other.Name, StringComparison.Ordinal) &&
+               Kind == other.Kind &&
+               string.Equals(Parameters, other.Parameters, StringComparison.Ordinal) &&
+               SizeBytes == other.SizeBytes &&
+               ContextLength == other.ContextLength &&
+               string.Equals(Family, other.Family, StringComparison.Ordinal) &&
+               string.Equals(Lab, other.Lab, StringComparison.Ordinal) &&
+               string.Equals(Quantization, other.Quantization, StringComparison.Ordinal) &&
+               Thinks == other.Thinks &&
+               IsVision == other.IsVision &&
+               IsSpeechRecognition == other.IsSpeechRecognition &&
+               SupportsStreamingTranscription == other.SupportsStreamingTranscription &&
+               string.Equals(Backend, other.Backend, StringComparison.Ordinal) &&
+               string.Equals(MinimumFlmVersion, other.MinimumFlmVersion, StringComparison.Ordinal) &&
+               files.SequenceEqual(otherFiles) &&
+               string.Equals(BaseModel, other.BaseModel, StringComparison.Ordinal) &&
+               labels.SequenceEqual(otherLabels) &&
+               IsInstalled == other.IsInstalled &&
+               FootprintGb == other.FootprintGb;
+    }
+
+    public override int GetHashCode()
+    {
+        var files = Files ?? Array.Empty<string>();
+        var labels = Labels ?? Array.Empty<string>();
+        var hash = new HashCode();
+        hash.Add(Tag, StringComparer.Ordinal);
+        hash.Add(Name, StringComparer.Ordinal);
+        hash.Add(Kind);
+        hash.Add(Parameters, StringComparer.Ordinal);
+        hash.Add(SizeBytes);
+        hash.Add(ContextLength);
+        hash.Add(Family, StringComparer.Ordinal);
+        hash.Add(Lab, StringComparer.Ordinal);
+        hash.Add(Quantization, StringComparer.Ordinal);
+        hash.Add(Thinks);
+        hash.Add(IsVision);
+        hash.Add(IsSpeechRecognition);
+        hash.Add(SupportsStreamingTranscription);
+        hash.Add(Backend, StringComparer.Ordinal);
+        hash.Add(MinimumFlmVersion, StringComparer.Ordinal);
+        hash.Add(files.Count);
+        foreach (var file in files)
+        {
+            hash.Add(file, StringComparer.Ordinal);
+        }
+
+        hash.Add(BaseModel, StringComparer.Ordinal);
+        hash.Add(labels.Count);
+        foreach (var label in labels)
+        {
+            hash.Add(label, StringComparer.Ordinal);
+        }
+
+        hash.Add(IsInstalled);
+        hash.Add(FootprintGb);
+        return hash.ToHashCode();
+    }
 }
 
 public enum FlmModelKind
 {
-    Llm,
-    Vlm,
-    Asr,
-    Embedding,
-    Decision,
+    // Explicit numbers: the enum may be persisted or compared by value, so
+    // inserting a member must not renumber the existing kinds.
+    Llm = 0,
+    Vlm = 1,
+    Asr = 2,
+    Embedding = 3,
+    Decision = 4,
 }

@@ -3,10 +3,11 @@
 
     <!-- ============================================================ type -->
 
-    <!-- Inter, bundled with the app: the typeface the Magpie shell uses.
-         Microsoft YaHei UI stays in the fallback chain because Inter has no
-         CJK glyphs, and the UI is largely Chinese. -->
-    <FontFamily x:Key="UiFont">pack://application:,,,/Resources/Fonts/#Inter, Microsoft YaHei UI, Segoe UI</FontFamily>
+    <!-- Match the Magpie shell: WinUI uses ContentControlThemeFontFamily,
+         which resolves to Segoe UI Variable on Windows 11 (Magpie's manifest
+         opts into it). Inter remains bundled for Latin text, and Microsoft
+         YaHei UI stays in the fallback chain because the UI is largely Chinese. -->
+    <FontFamily x:Key="UiFont">Segoe UI Variable Text, Segoe UI Variable Display, pack://application:,,,/Resources/Fonts/#Inter, Microsoft YaHei UI, Segoe UI</FontFamily>
     <FontFamily x:Key="MonoFont">Cascadia Mono, Consolas, monospace</FontFamily>
 
     <!-- ============================================================ radii -->
@@ -19,7 +20,7 @@
 
     <Style x:Key="H1Text" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{StaticResource UiFont}" />
-        <Setter Property="FontSize" Value="16" />
+        <Setter Property="FontSize" Value="18" />
         <Setter Property="FontWeight" Value="SemiBold" />
         <Setter Property="Foreground" Value="{DynamicResource TextStrongBrush}" />
         <Setter Property="TextTrimming" Value="CharacterEllipsis" />
@@ -27,40 +28,40 @@
 
     <Style x:Key="H2Text" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{StaticResource UiFont}" />
-        <Setter Property="FontSize" Value="13" />
+        <Setter Property="FontSize" Value="15" />
         <Setter Property="FontWeight" Value="SemiBold" />
         <Setter Property="Foreground" Value="{DynamicResource TextStrongBrush}" />
     </Style>
 
     <Style x:Key="BodyText" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{StaticResource UiFont}" />
-        <Setter Property="FontSize" Value="13" />
+        <Setter Property="FontSize" Value="14" />
         <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
     </Style>
 
     <Style x:Key="MutedText" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{StaticResource UiFont}" />
-        <Setter Property="FontSize" Value="11.5" />
+        <Setter Property="FontSize" Value="12" />
         <Setter Property="Foreground" Value="{DynamicResource TextSoftBrush}" />
         <Setter Property="TextWrapping" Value="Wrap" />
     </Style>
 
     <Style x:Key="FaintText" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{StaticResource UiFont}" />
-        <Setter Property="FontSize" Value="11" />
+        <Setter Property="FontSize" Value="12" />
         <Setter Property="Foreground" Value="{DynamicResource TextFaintBrush}" />
         <Setter Property="TextWrapping" Value="Wrap" />
     </Style>
 
     <Style x:Key="MonoText" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{StaticResource MonoFont}" />
-        <Setter Property="FontSize" Value="12" />
+        <Setter Property="FontSize" Value="13" />
         <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
     </Style>
 
     <Style x:Key="EyebrowText" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{StaticResource UiFont}" />
-        <Setter Property="FontSize" Value="10" />
+        <Setter Property="FontSize" Value="11" />
         <Setter Property="FontWeight" Value="SemiBold" />
         <Setter Property="Foreground" Value="{DynamicResource TextFaintBrush}" />
         <Setter Property="TextOptions.TextFormattingMode" Value="Display" />
@@ -68,26 +69,42 @@
 
     <Style x:Key="StatValueText" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{StaticResource UiFont}" />
-        <Setter Property="FontSize" Value="22" />
+        <Setter Property="FontSize" Value="24" />
         <Setter Property="FontWeight" Value="SemiBold" />
         <Setter Property="Foreground" Value="{DynamicResource TextStrongBrush}" />
     </Style>
 
     <!-- ============================================================ buttons -->
 
+    <!-- Visible keyboard focus ring. FocusVisualStyle is drawn in an adorner
+         around the control, so it never changes Padding or measured size. -->
+    <Style x:Key="FocusRing">
+        <Setter Property="Control.Template">
+            <Setter.Value>
+                <ControlTemplate>
+                    <Border Margin="-3"
+                            BorderBrush="{DynamicResource AccentBrush}"
+                            BorderThickness="1.5"
+                            CornerRadius="7"
+                            SnapsToDevicePixels="True" />
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <Style x:Key="ButtonBase" TargetType="ButtonBase">
         <Setter Property="FontFamily" Value="{StaticResource UiFont}" />
-        <Setter Property="FontSize" Value="12.5" />
+        <Setter Property="FontSize" Value="14" />
         <Setter Property="FontWeight" Value="Normal" />
         <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
         <Setter Property="Background" Value="{DynamicResource BgElevatedBrush}" />
         <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="Padding" Value="12,0" />
-        <Setter Property="Height" Value="32" />
+        <Setter Property="Height" Value="34" />
         <Setter Property="Cursor" Value="Hand" />
         <Setter Property="SnapsToDevicePixels" Value="True" />
-        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ButtonBase">
@@ -110,6 +127,9 @@
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
                             <Setter TargetName="Root" Property="Background" Value="{DynamicResource BgMutedBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Root" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="Root" Property="Opacity" Value="0.45" />
@@ -147,6 +167,9 @@
                         <Trigger Property="IsPressed" Value="True">
                             <Setter TargetName="Root" Property="Background" Value="{DynamicResource AccentButtonHoverBrush}" />
                         </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Root" Property="BorderBrush" Value="{DynamicResource TextStrongBrush}" />
+                        </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="Root" Property="Opacity" Value="0.45" />
                             <Setter Property="Cursor" Value="Arrow" />
@@ -170,9 +193,9 @@
     </Style>
 
     <Style x:Key="SmallButton" TargetType="Button" BasedOn="{StaticResource ButtonBase}">
-        <Setter Property="Height" Value="27" />
-        <Setter Property="Padding" Value="9,0" />
-        <Setter Property="FontSize" Value="12" />
+        <Setter Property="Height" Value="30" />
+        <Setter Property="Padding" Value="10,0" />
+        <Setter Property="FontSize" Value="13" />
     </Style>
 
     <Style x:Key="IconButton" TargetType="Button" BasedOn="{StaticResource ButtonBase}">
@@ -183,34 +206,50 @@
     </Style>
 
     <Style x:Key="SmallIconButton" TargetType="Button" BasedOn="{StaticResource IconButton}">
-        <Setter Property="Width" Value="27" />
-        <Setter Property="Height" Value="27" />
+        <Setter Property="Width" Value="28" />
+        <Setter Property="Height" Value="28" />
     </Style>
 
     <!-- ============================================================ inputs -->
 
+    <!-- Every input puts its first glyph 12 DIP inside its own edge. That is
+         the only number to keep in mind when placing a placeholder or a
+         control next to an input.
+
+         The two control families reach it differently. A TextBox hosts a
+         ScrollContentPresenter whose TextBoxView starts 2 DIP further in, and
+         its border adds 1, so its padding is 12 - 1 - 2. A ComboBox positions
+         its content site directly inside the border, so its padding is
+         12 - 1. Applying the same Padding to both (the old code did) made text
+         boxes start 14 DIP right of combo boxes on the very same row. -->
+    <Thickness x:Key="InputPadding">9,0</Thickness>
+    <Thickness x:Key="SelectPadding">11,0</Thickness>
+
     <Style x:Key="TextInput" TargetType="TextBox">
         <Setter Property="FontFamily" Value="{StaticResource UiFont}" />
-        <Setter Property="FontSize" Value="12.5" />
+        <Setter Property="FontSize" Value="14" />
         <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
         <Setter Property="Background" Value="{DynamicResource BgElevatedBrush}" />
         <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
         <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="Padding" Value="9,0" />
-        <Setter Property="Height" Value="32" />
+        <Setter Property="Padding" Value="{StaticResource InputPadding}" />
+        <Setter Property="Height" Value="34" />
         <Setter Property="VerticalContentAlignment" Value="Center" />
         <Setter Property="CaretBrush" Value="{DynamicResource TextBrush}" />
         <Setter Property="SelectionBrush" Value="{DynamicResource AccentSoftBrush}" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="TextBox">
+                    <!-- The border must not also take the padding: TextBox hands
+                         its Padding down to the content host, so applying it
+                         here too doubled the inset. -->
                     <Border x:Name="Root"
                             Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}"
                             CornerRadius="6">
                         <ScrollViewer x:Name="PART_ContentHost"
-                                      Margin="{TemplateBinding Padding}"
+                                      Padding="{TemplateBinding Padding}"
                                       VerticalAlignment="Center" />
                     </Border>
                     <ControlTemplate.Triggers>
@@ -219,6 +258,9 @@
                         </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True">
                             <Setter TargetName="Root" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                        </Trigger>
+                        <Trigger Property="Validation.HasError" Value="True">
+                            <Setter TargetName="Root" Property="BorderBrush" Value="{DynamicResource RedBrush}" />
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="Root" Property="Opacity" Value="0.55" />
@@ -231,7 +273,7 @@
 
     <Style x:Key="MonoInput" TargetType="TextBox" BasedOn="{StaticResource TextInput}">
         <Setter Property="FontFamily" Value="{StaticResource MonoFont}" />
-        <Setter Property="FontSize" Value="12" />
+        <Setter Property="FontSize" Value="13" />
     </Style>
 
     <Style x:Key="MultiLineInput" TargetType="TextBox" BasedOn="{StaticResource TextInput}">
@@ -242,6 +284,69 @@
         <Setter Property="VerticalContentAlignment" Value="Top" />
         <Setter Property="Padding" Value="9,7" />
         <Setter Property="VerticalScrollBarVisibility" Value="Auto" />
+        <!-- The TextInput template centres PART_ContentHost, which works for a
+             single line but puts a multi-line caret and placeholder in the
+             middle of the box. This template stretches the content to the top
+             so text, caret and the overlaid placeholder share one baseline. -->
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="TextBox">
+                    <Border x:Name="Root"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="6">
+                        <ScrollViewer x:Name="PART_ContentHost"
+                                      Focusable="False"
+                                      Padding="{TemplateBinding Padding}"
+                                      HorizontalAlignment="Stretch"
+                                      VerticalAlignment="Top" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Root" Property="BorderBrush" Value="{DynamicResource BorderStrongBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Root" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                        </Trigger>
+                        <Trigger Property="Validation.HasError" Value="True">
+                            <Setter TargetName="Root" Property="BorderBrush" Value="{DynamicResource RedBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="Root" Property="Opacity" Value="0.55" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Borderless body used inside card panes. The surrounding Grid owns the
+         inset so the caret, placeholder and read-only result share one origin
+         and both panes can use identical header/footer spacing.
+
+         The host is pulled 2 DIP left of the box because a TextBox always
+         starts its glyphs 2 DIP inside the content area; without this the
+         caret sat right of the placeholder and of the pane header. -->
+    <Style x:Key="PlainMultiLineInput" TargetType="TextBox" BasedOn="{StaticResource MultiLineInput}">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="MinHeight" Value="0" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="TextBox">
+                    <Border Background="{TemplateBinding Background}">
+                        <ScrollViewer x:Name="PART_ContentHost"
+                                      Focusable="False"
+                                      Margin="-2,0,0,0"
+                                      HorizontalAlignment="Stretch"
+                                      VerticalAlignment="Top" />
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
     </Style>
 
     <!-- ComboBox: a flat, rounded field with a chevron -->
@@ -257,16 +362,17 @@
 
     <Style x:Key="SelectInput" TargetType="ComboBox">
         <Setter Property="FontFamily" Value="{StaticResource UiFont}" />
-        <Setter Property="FontSize" Value="12.5" />
+        <Setter Property="FontSize" Value="14" />
         <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
         <Setter Property="Background" Value="{DynamicResource BgElevatedBrush}" />
         <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
         <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="Padding" Value="9,0" />
-        <Setter Property="Height" Value="32" />
+        <Setter Property="Padding" Value="{StaticResource SelectPadding}" />
+        <Setter Property="Height" Value="34" />
         <Setter Property="HorizontalContentAlignment" Value="Left" />
         <Setter Property="VerticalContentAlignment" Value="Center" />
         <Setter Property="SnapsToDevicePixels" Value="True" />
+        <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ComboBox">
@@ -347,7 +453,7 @@
 
     <Style x:Key="SelectItem" TargetType="ComboBoxItem">
         <Setter Property="FontFamily" Value="{StaticResource UiFont}" />
-        <Setter Property="FontSize" Value="12.5" />
+        <Setter Property="FontSize" Value="14" />
         <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
         <Setter Property="Padding" Value="9,6" />
         <Setter Property="Cursor" Value="Hand" />
@@ -377,9 +483,9 @@
     <!-- CheckBox styled as a switch -->
     <Style x:Key="SwitchToggle" TargetType="CheckBox">
         <Setter Property="Cursor" Value="Hand" />
-        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
         <Setter Property="FontFamily" Value="{StaticResource UiFont}" />
-        <Setter Property="FontSize" Value="12.5" />
+        <Setter Property="FontSize" Value="14" />
         <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
         <Setter Property="VerticalContentAlignment" Value="Center" />
         <Setter Property="Template">
@@ -422,9 +528,10 @@
 
     <Style x:Key="PlainCheckBox" TargetType="CheckBox">
         <Setter Property="FontFamily" Value="{StaticResource UiFont}" />
-        <Setter Property="FontSize" Value="12.5" />
+        <Setter Property="FontSize" Value="14" />
         <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
         <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="CheckBox">
@@ -598,16 +705,17 @@
     <DataTemplate x:Key="ModelTagTemplate">
         <TextBlock Text="{Binding Tag}"
                    FontFamily="{StaticResource MonoFont}"
-                   FontSize="11.5" />
+                   FontSize="14" />
     </DataTemplate>
 
     <!-- ============================================================ popups -->
 
-    <!-- The tray menu and tooltips use their own templates so they follow the
-         dark palette instead of WPF's light system chrome. -->
+    <!-- The standard WPF menu template is system-coloured, so a dark theme
+         needs a template. This one keeps the normal menu structure: icons,
+         check marks, submenu arrows and the system separator geometry. -->
     <Style TargetType="ContextMenu">
         <Setter Property="FontFamily" Value="{StaticResource UiFont}" />
-        <Setter Property="FontSize" Value="12" />
+        <Setter Property="FontSize" Value="13" />
         <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
         <Setter Property="Background" Value="{DynamicResource BgElevatedBrush}" />
         <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
@@ -633,10 +741,11 @@
 
     <Style TargetType="MenuItem">
         <Setter Property="FontFamily" Value="{StaticResource UiFont}" />
-        <Setter Property="FontSize" Value="12" />
+        <Setter Property="FontSize" Value="13" />
         <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
         <Setter Property="Padding" Value="9,6" />
         <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="MenuItem">
@@ -644,11 +753,46 @@
                             Background="Transparent"
                             CornerRadius="5"
                             Padding="{TemplateBinding Padding}">
-                        <ContentPresenter ContentSource="Header"
-                                          RecognizesAccessKey="True"
-                                          VerticalAlignment="Center" />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="20" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <!-- Keep the normal menu icon/check column. -->
+                            <ContentPresenter Grid.Column="0"
+                                              ContentSource="Icon"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center" />
+                            <Path x:Name="Check"
+                                  Grid.Column="0"
+                                  Data="M 0 4 L 3 7 L 8 0"
+                                  Stroke="{DynamicResource AccentBrush}"
+                                  StrokeThickness="1.6"
+                                  Visibility="Collapsed"
+                                  VerticalAlignment="Center"
+                                  HorizontalAlignment="Center" />
+                            <ContentPresenter Grid.Column="1"
+                                              ContentSource="Header"
+                                              RecognizesAccessKey="True"
+                                              VerticalAlignment="Center" />
+                            <Path x:Name="Arrow"
+                                  Grid.Column="2"
+                                  Data="M 0 0 L 4 4 L 0 8"
+                                  Stroke="{DynamicResource TextMutedBrush}"
+                                  StrokeThickness="1.3"
+                                  Visibility="Collapsed"
+                                  VerticalAlignment="Center" />
+                        </Grid>
                     </Border>
                     <ControlTemplate.Triggers>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Check" Property="Visibility" Value="Visible" />
+                        </Trigger>
+                        <Trigger Property="Role" Value="SubmenuHeader">
+                            <Setter TargetName="Arrow" Property="Visibility" Value="Visible" />
+                        </Trigger>
                         <Trigger Property="IsHighlighted" Value="True">
                             <Setter TargetName="Root" Property="Background" Value="{DynamicResource BgSubtleBrush}" />
                         </Trigger>
@@ -665,8 +809,10 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Separator">
+                    <!-- Match the stock menu separator: full-width line with
+                         the same top/bottom rhythm as the menu items. -->
                     <Border Height="1"
-                            Margin="4,3"
+                            Margin="7,4"
                             Background="{DynamicResource BorderSoftBrush}" />
                 </ControlTemplate>
             </Setter.Value>
@@ -687,7 +833,7 @@
         <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="Padding" Value="8,5" />
-        <Setter Property="FontSize" Value="11.5" />
+        <Setter Property="FontSize" Value="12" />
         <Setter Property="HasDropShadow" Value="False" />
         <Setter Property="Template">
             <Setter.Value>
@@ -702,6 +848,16 @@
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
+    </Style>
+
+    <!-- Compact monospace field used by sampling settings. Left aligned like
+         every other input; the chat popover already used MonoInput here, so
+         right-aligned numbers made the two popovers disagree. -->
+    <Style x:Key="ParameterNumberInput" TargetType="TextBox" BasedOn="{StaticResource MonoInput}">
+        <Setter Property="Width" Value="72" />
+        <Setter Property="Height" Value="28" />
+        <Setter Property="Padding" Value="{StaticResource InputPadding}" />
+        <Setter Property="FontSize" Value="12" />
     </Style>
 
 </ResourceDictionary>

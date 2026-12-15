@@ -7,6 +7,7 @@ using FlmConsole.App.Services;
 using FlmConsole.Core.Catalog;
 using FlmConsole.Core.Cli;
 using FlmConsole.Core.Hosting;
+using FlmConsole.Core.Models;
 using Microsoft.Extensions.Logging;
 
 namespace FlmConsole.App.ViewModels.Pages;
@@ -92,6 +93,10 @@ public sealed partial class StorageViewModel : PageViewModel
     [ObservableProperty]
     private string _pathWarning = string.Empty;
 
+    /// <summary>Non-warning status for a path that is simply empty or not created yet.</summary>
+    [ObservableProperty]
+    private string _pathHint = string.Empty;
+
     /// <summary>The folder FLM reads packages from, one level below the base.</summary>
     [ObservableProperty]
     private string _packagesPath = string.Empty;
@@ -136,27 +141,43 @@ public sealed partial class StorageViewModel : PageViewModel
     /// FLM treats FLM_MODEL_PATH as the base directory and reads packages from
     /// its <c>models</c> subfolder, so that is what this reports on.
     /// </remarks>
-    private static string DescribePathState(string path)
+    private static (string Warning, string Hint) DescribePathState(string path)
     {
         try
         {
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                return (string.Empty, string.Empty);
+            }
+
+            var trimmed = path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var leaf = Path.GetFileName(trimmed);
+            if (string.Equals(leaf, "models", StringComparison.OrdinalIgnoreCase))
+            {
+                var parent = Path.GetDirectoryName(trimmed);
+                return (string.IsNullOrEmpty(parent)
+                    ? "FLM 会在 FLM_MODEL_PATH 下再拼一层 models 子目录，请改填它的父目录。"
+                    : $"FLM 会在 FLM_MODEL_PATH 下再拼一层 models 子目录；当前指向了 models 子目录本身，请改填父目录：{parent}",
+                    string.Empty);
+            }
+
             if (!Directory.Exists(path))
             {
-                return "该目录不存在。FLM 会在首次下载时创建它。";
+                return (string.Empty, "该目录尚不存在；FLM 会在首次下载时创建它。");
             }
 
             var packages = Path.Combine(path, "models");
             if (!Directory.Exists(packages))
             {
-                return "尚未下载任何模型。首次下载后会创建 models 子目录。";
+                return (string.Empty, "尚未下载任何模型；FLM 会使用本目录下的 models 子目录。");
             }
 
             var count = Directory.EnumerateDirectories(packages).Count();
-            return count == 0 ? "models 子目录为空。" : string.Empty;
+            return (string.Empty, count == 0 ? "models 子目录为空，尚未下载任何模型。" : string.Empty);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
-            return $"无法读取该目录：{ex.Message}";
+            return ($"无法读取该目录：{ex.Message}", string.Empty);
         }
     }
 
@@ -164,16 +185,32 @@ public sealed partial class StorageViewModel : PageViewModel
 
     protected override async Task OnFirstActivateAsync(CancellationToken cancellationToken)
     {
-        await RefreshAsync(cancellationToken).ConfigureAwait(true);
+        await RefreshCoreAsync(forceCatalog: false, cancellationToken).ConfigureAwait(true);
     }
 
     protected override async Task OnReactivateAsync(CancellationToken cancellationToken)
     {
-        await RefreshAsync(cancellationToken).ConfigureAwait(true);
+        await RefreshCoreAsync(forceCatalog: false, cancellationToken).ConfigureAwait(true);
     }
 
     [RelayCommand]
     private async Task RefreshAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            await RefreshCoreAsync(forceCatalog: false, cancellationToken).ConfigureAwait(true);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Storage page refresh failed");
+            _notifications.Error("刷新失败", ex.Message);
+        }
+    }
+
+    private async Task RefreshCoreAsync(bool forceCatalog, CancellationToken cancellationToken)
     {
         CurrentPath = _modelPath.CurrentPath;
         PackagesPath = Path.Combine(CurrentPath, "models");
@@ -184,13 +221,15 @@ public sealed partial class StorageViewModel : PageViewModel
 
         // FLM appends "models" to whatever FLM_MODEL_PATH names, so the
         // packages live one level below the configured directory.
-        PathWarning = DescribePathState(CurrentPath);
+        var (warning, hint) = DescribePathState(CurrentPath);
+        PathWarning = warning;
+        PathHint = hint;
 
         var locator = new FlmLocator(Microsoft.Extensions.Logging.Abstractions.NullLogger<FlmLocator>.Instance);
         ExecutablePath = locator.ExecutablePath ?? "未找到 flm.exe";
 
         RefreshConversionStats();
-        await LoadVersionAndModelsAsync(cancellationToken).ConfigureAwait(true);
+        await LoadVersionAndModelsAsync(forceCatalog, cancellationToken).ConfigureAwait(true);
     }
 
     /// <summary>
@@ -217,12 +256,43 @@ public sealed partial class StorageViewModel : PageViewModel
         _ => $"{bytes / 1_000_000_000d:0.00} GB",
     };
 
-    private async Task LoadVersionAndModelsAsync(CancellationToken cancellationToken)
+    private async Task<FlmProcessResult?> TryRunCliAsync(
+        IReadOnlyList<string> arguments,
+        TimeSpan timeout,
+        CancellationToken cancellationToken)
     {
-        var versionResult = await _cli.RunAsync(["version", "--json"], TimeSpan.FromSeconds(30), cancellationToken)
+        try
+        {
+            return await _cli.RunAsync(arguments, timeout, cancellationToken).ConfigureAwait(true);
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
+        }
+        catch (TimeoutException ex)
+        {
+            _logger.LogWarning(ex, "flm {Command} timed out", arguments.FirstOrDefault());
+            return null;
+        }
+        catch (InvalidOperationException ex)
+        {
+            _logger.LogWarning(ex, "flm {Command} could not run", arguments.FirstOrDefault());
+            return null;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "flm {Command} failed", arguments.FirstOrDefault());
+            return null;
+        }
+    }
+
+    private async Task LoadVersionAndModelsAsync(bool forceCatalog, CancellationToken cancellationToken)
+    {
+        FlmVersion = "—";
+        var versionResult = await TryRunCliAsync(["version", "--json"], TimeSpan.FromSeconds(30), cancellationToken)
             .ConfigureAwait(true);
 
-        if (versionResult.Succeeded)
+        if (versionResult is { Succeeded: true })
         {
             try
             {
@@ -236,13 +306,51 @@ public sealed partial class StorageViewModel : PageViewModel
             {
                 // Leave the version unset; the page still works.
             }
+            catch (InvalidOperationException)
+            {
+                // A non-string version field must not fail the page.
+            }
         }
 
         // Cached; the dashboard reads the same report.
-        var report = await _validation.GetAsync(cancellationToken: cancellationToken).ConfigureAwait(true);
+        ValidationReport? report = null;
+        try
+        {
+            report = await _validation.GetAsync(cancellationToken: cancellationToken).ConfigureAwait(true);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "NPU validation could not be read");
+        }
+
         PlatformText = report?.Platform ?? "—";
 
-        var installed = (await _catalog.GetAsync(cancellationToken: cancellationToken).ConfigureAwait(true))
+        IReadOnlyList<FlmModel> models;
+        try
+        {
+            models = await _catalog.GetAsync(forceReload: forceCatalog, cancellationToken: cancellationToken)
+                .ConfigureAwait(true);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Model catalogue could not be read");
+            models = _catalog.Models;
+        }
+
+        if (!string.IsNullOrWhiteSpace(_catalog.LastError))
+        {
+            _logger.LogWarning("Model catalogue: {Error}", _catalog.LastError);
+        }
+
+        var installed = models
             .Where(m => m.IsInstalled)
             .OrderByDescending(m => m.SizeBytes)
             .ToList();
@@ -267,6 +375,7 @@ public sealed partial class StorageViewModel : PageViewModel
             < 1_000_000_000 => $"{total / 1_000_000d:0} MB",
             _ => $"{total / 1_000_000_000d:0.0} GB",
         };
+        VerifyAllCommand.NotifyCanExecuteChanged();
     }
 
     // ---------------------------------------------------------------- commands
@@ -351,32 +460,46 @@ public sealed partial class StorageViewModel : PageViewModel
             return;
         }
 
+        await SetModelPathAsync(dialog.FolderName).ConfigureAwait(true);
+    }
+
+    /// <summary>Applies a new model path and refreshes everything derived from it.</summary>
+    public async Task SetModelPathAsync(string path, CancellationToken cancellationToken = default)
+    {
         try
         {
-            CurrentPath = await _modelPath.SetPathAsync(dialog.FolderName).ConfigureAwait(true);
+            CurrentPath = await _modelPath.SetPathAsync(path, cancellationToken).ConfigureAwait(true);
             IsCustomPath = true;
             PathSourceText = "来源：用户环境变量 FLM_MODEL_PATH";
             _notifications.Success("模型路径已更新", $"{CurrentPath}（子进程立即生效）");
+            await RefreshCoreAsync(forceCatalog: true, cancellationToken).ConfigureAwait(true);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DirectoryNotFoundException)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            _logger.LogWarning(ex, "Could not set the model path");
             _notifications.Error("无法设置路径", ex.Message);
         }
     }
 
     [RelayCommand]
-    private async Task ResetPathAsync()
+    private async Task ResetPathAsync() =>
+        await ResetModelPathAsync().ConfigureAwait(true);
+
+    /// <summary>Restores the default model path and refreshes everything derived from it.</summary>
+    public async Task ResetModelPathAsync(CancellationToken cancellationToken = default)
     {
         try
         {
-            await _modelPath.ClearPathAsync().ConfigureAwait(true);
+            await _modelPath.ClearPathAsync(cancellationToken).ConfigureAwait(true);
             CurrentPath = _modelPath.CurrentPath;
             IsCustomPath = false;
             PathSourceText = "来源：默认值（未设置 FLM_MODEL_PATH）";
             _notifications.Success("已恢复默认路径", CurrentPath);
+            await RefreshCoreAsync(forceCatalog: true, cancellationToken).ConfigureAwait(true);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            _logger.LogWarning(ex, "Could not clear the model path");
             _notifications.Error("无法清除路径", ex.Message);
         }
     }
@@ -403,17 +526,54 @@ public sealed partial class StorageViewModel : PageViewModel
         }
     }
 
-    [RelayCommand]
-    private async Task VerifyAllAsync()
+    private bool CanVerify() => !IsVerifying && DiskUsage.Count > 0;
+
+    partial void OnIsVerifyingChanged(bool value) => VerifyAllCommand.NotifyCanExecuteChanged();
+
+    [RelayCommand(CanExecute = nameof(CanVerify))]
+    private async Task VerifyAllAsync(CancellationToken cancellationToken = default)
     {
+        if (IsVerifying)
+        {
+            return;
+        }
+
         IsVerifying = true;
         try
         {
             var failures = 0;
+            var total = 0;
             foreach (var row in DiskUsage.ToList())
             {
-                var result = await _cli.RunAsync(["check", row.Tag], TimeSpan.FromMinutes(10)).ConfigureAwait(true);
-                if (!result.Succeeded)
+                cancellationToken.ThrowIfCancellationRequested();
+                total++;
+
+                FlmProcessResult? result = null;
+                try
+                {
+                    result = await _cli
+                        .RunAsync(["check", row.Tag], TimeSpan.FromMinutes(10), cancellationToken)
+                        .ConfigureAwait(true);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    _notifications.Info("校验已取消");
+                    return;
+                }
+                catch (Exception ex) when (ex is TimeoutException or InvalidOperationException or IOException or UnauthorizedAccessException)
+                {
+                    failures++;
+                    _logger.LogWarning(ex, "{Tag} verification could not run", row.Tag);
+                    continue;
+                }
+                catch (Exception ex)
+                {
+                    failures++;
+                    _logger.LogWarning(ex, "{Tag} verification failed", row.Tag);
+                    continue;
+                }
+
+                if (result is not { Succeeded: true })
                 {
                     failures++;
                     _logger.LogWarning("{Tag} failed verification", row.Tag);
@@ -422,12 +582,21 @@ public sealed partial class StorageViewModel : PageViewModel
 
             if (failures == 0)
             {
-                _notifications.Success($"{DiskUsage.Count} 个模型全部通过校验");
+                _notifications.Success($"{total} 个模型全部通过校验");
             }
             else
             {
                 _notifications.Warning($"{failures} 个模型校验未通过", "可尝试强制重新下载");
             }
+        }
+        catch (OperationCanceledException)
+        {
+            _notifications.Info("校验已取消");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Verification threw unexpectedly");
+            _notifications.Error("校验失败", ex.Message);
         }
         finally
         {

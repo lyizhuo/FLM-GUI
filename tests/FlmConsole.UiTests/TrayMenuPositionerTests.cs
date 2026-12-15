@@ -17,12 +17,13 @@ public class TrayMenuPositionerTests
     public void BottomTaskbar_OpensAboveTheTaskbar()
     {
         var placement = TrayMenuPositioner.ComputePosition(
-            cursorX: 2510, cursorY: 1560,
+            iconLeft: 2480, iconTop: 1512,
+            iconRight: 2512, iconBottom: 1544,
             menuWidth: 260, menuHeight: 180,
             Monitor, BottomTaskbarWork);
 
-        Assert.Equal(2262, placement.X);
-        Assert.Equal(1316, placement.Y);
+        Assert.Equal(2252, placement.X);
+        Assert.Equal(1324, placement.Y);
         Assert.True(placement.Y + 180 <= BottomTaskbarWork.Bottom,
             "菜单底部必须位于任务栏上方");
     }
@@ -31,11 +32,12 @@ public class TrayMenuPositionerTests
     public void BottomTaskbar_ClampsToTheRightEdge()
     {
         var placement = TrayMenuPositioner.ComputePosition(
-            cursorX: 2555, cursorY: 1560,
+            iconLeft: 2520, iconTop: 1512,
+            iconRight: 2552, iconBottom: 1544,
             menuWidth: 260, menuHeight: 180,
             Monitor, BottomTaskbarWork);
 
-        Assert.Equal(2300, placement.X);
+        Assert.Equal(2292, placement.X);
         Assert.True(placement.X + 260 <= Monitor.Right);
     }
 
@@ -46,12 +48,13 @@ public class TrayMenuPositionerTests
         var work = new TrayMenuPositioner.ScreenRect(0, 0, 2480, 1600);
 
         var placement = TrayMenuPositioner.ComputePosition(
-            cursorX: 2510, cursorY: 1500,
+            iconLeft: 2480, iconTop: 1450,
+            iconRight: 2512, iconBottom: 1482,
             menuWidth: 260, menuHeight: 180,
             monitor, work);
 
         Assert.Equal(2212, placement.X);
-        Assert.Equal(1332, placement.Y);
+        Assert.Equal(1270, placement.Y);
         Assert.True(placement.X + 260 <= work.Right,
             "菜单右边界必须位于右侧任务栏左侧");
     }
@@ -60,12 +63,58 @@ public class TrayMenuPositionerTests
     public void AutoHideTaskbar_OpensAboveTheCursor()
     {
         var placement = TrayMenuPositioner.ComputePosition(
-            cursorX: 2510, cursorY: 1560,
+            iconLeft: 2480, iconTop: 1512,
+            iconRight: 2512, iconBottom: 1544,
             menuWidth: 260, menuHeight: 180,
             Monitor, Monitor);
 
-        Assert.Equal(2262, placement.X);
-        Assert.Equal(1372, placement.Y);
-        Assert.True(placement.Y + 180 <= 1560);
+        Assert.Equal(2252, placement.X);
+        Assert.Equal(1324, placement.Y);
+        Assert.True(placement.Y + 180 <= 1512);
+    }
+
+    [Fact]
+    public void BottomTaskbar_AnchorsToTheTrayButtonRect()
+    {
+        var placement = TrayMenuPositioner.ComputePosition(
+            iconLeft: 2480, iconTop: 1504,
+            iconRight: 2544, iconBottom: 1600,
+            menuWidth: 260, menuHeight: 180,
+            Monitor, BottomTaskbarWork);
+
+        Assert.Equal(2544, placement.X + 260);
+        Assert.Equal(1504 - 8, placement.Y + 180);
+        Assert.True(placement.Y >= BottomTaskbarWork.Top);
+    }
+
+    [Fact]
+    public void OverflowTrayIcon_OpensAboveTheIconRatherThanTheTaskbar()
+    {
+        // Windows 11 overflow flyout: the tray button is well above the
+        // taskbar top, so anchoring to work.Bottom would leave a gap.
+        var placement = TrayMenuPositioner.ComputePosition(
+            iconLeft: 2480, iconTop: 1100,
+            iconRight: 2544, iconBottom: 1196,
+            menuWidth: 260, menuHeight: 180,
+            Monitor, BottomTaskbarWork);
+
+        Assert.Equal(2544, placement.X + 260);
+        Assert.Equal(1100 - 8, placement.Y + 180);
+    }
+
+    [Fact]
+    public void BottomTaskbar_RealTrayButtonRect_OpensAtTheIcon()
+    {
+        // Probe on this machine: Shell_NotifyIconGetRect returned
+        // left=1918 top=1504 right=1982 bottom=1600 on a 2560x1600 desktop.
+        var placement = TrayMenuPositioner.ComputePosition(
+            iconLeft: 1918, iconTop: 1504,
+            iconRight: 1982, iconBottom: 1600,
+            menuWidth: 238, menuHeight: 132,
+            Monitor, BottomTaskbarWork);
+
+        Assert.Equal(1982, placement.X + 238);
+        Assert.Equal(1504 - 8, placement.Y + 132);
+        Assert.True(placement.Y + 132 <= BottomTaskbarWork.Bottom);
     }
 }

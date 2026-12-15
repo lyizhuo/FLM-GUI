@@ -213,7 +213,7 @@ public sealed class AudioPreprocessor : IAudioPreprocessor
                             if (fraction - lastReported >= 0.01)
                             {
                                 lastReported = fraction;
-                                progress.Report(fraction);
+                                TryReport(progress, fraction);
                             }
                         }
                     }
@@ -222,17 +222,13 @@ public sealed class AudioPreprocessor : IAudioPreprocessor
 
             cancellationToken.ThrowIfCancellationRequested();
             File.Move(partial, output);
-            progress?.Report(1d);
+            // Once the WAV is in place, a faulty callback must not turn a
+            // finished conversion into a failed one (and delete the file).
+            TryReport(progress, 1d);
 
             return PreparedAudio.Temporary(output, deleteOnDispose: !keep);
         }
         catch (OperationCanceledException)
-        {
-            AudioConversionFiles.TryDelete(partial);
-            AudioConversionFiles.TryDelete(output);
-            throw;
-        }
-        catch (AudioConversionException)
         {
             AudioConversionFiles.TryDelete(partial);
             AudioConversionFiles.TryDelete(output);
@@ -243,6 +239,24 @@ public sealed class AudioPreprocessor : IAudioPreprocessor
             AudioConversionFiles.TryDelete(partial);
             AudioConversionFiles.TryDelete(output);
             throw new AudioConversionException(Describe(ex), ex);
+        }
+    }
+
+    private static void TryReport(IProgress<double>? progress, double value)
+    {
+        if (progress is null)
+        {
+            return;
+        }
+
+        try
+        {
+            progress.Report(value);
+        }
+        catch (Exception)
+        {
+            // Progress belongs to the UI; a callback that throws must not fail
+            // the conversion or delete a file that was already written.
         }
     }
 
@@ -264,7 +278,9 @@ public sealed class AudioPreprocessor : IAudioPreprocessor
         {
             _ = MediaFoundationStarted.Value;
         }
-        catch (Exception ex) when (ex is COMException or PlatformNotSupportedException)
+        catch (Exception ex) when (ex is COMException or PlatformNotSupportedException
+                                       or DllNotFoundException or EntryPointNotFoundException
+                                       or BadImageFormatException)
         {
             throw new AudioConversionException(
                 "这台电脑没有可用的 Windows 媒体组件（Media Feature Pack），无法转换该音频格式。",
@@ -294,11 +310,14 @@ internal sealed class MultichannelToMonoSampleProvider : ISampleProvider
     private readonly ISampleProvider _source;
     private readonly int _channels;
     private float[]? _buffer;
+    private float[] _leftover = [];
+    private int _leftoverCount;
 
     public MultichannelToMonoSampleProvider(ISampleProvider source)
     {
         _source = source;
         _channels = source.WaveFormat.Channels;
+        _leftover = new float[Math.Max(1, _channels)];
         WaveFormat = WaveFormat.CreateIeeeFloatWaveFormat(source.WaveFormat.SampleRate, 1);
     }
 
@@ -306,14 +325,45 @@ internal sealed class MultichannelToMonoSampleProvider : ISampleProvider
 
     public int Read(Span<float> buffer)
     {
+        if (buffer.Length == 0 || _channels <= 0)
+        {
+            return 0;
+        }
+
         var required = buffer.Length * _channels;
         if (_buffer is null || _buffer.Length < required)
         {
             _buffer = new float[required];
         }
 
-        var read = _source.Read(_buffer.AsSpan(0, required));
-        var frames = read / _channels;
+        var interleaved = _buffer;
+        var available = 0;
+
+        // A partial frame from the previous call is kept and completed with
+        // this call's samples rather than dropped.
+        if (_leftoverCount > 0)
+        {
+            available = Math.Min(_leftoverCount, required);
+            Array.Copy(_leftover, 0, interleaved, 0, available);
+            _leftoverCount -= available;
+            if (_leftoverCount > 0)
+            {
+                Array.Copy(_leftover, available, _leftover, 0, _leftoverCount);
+            }
+        }
+
+        while (available < required)
+        {
+            var read = _source.Read(interleaved.AsSpan(available, required - available));
+            if (read <= 0)
+            {
+                break;
+            }
+
+            available += read;
+        }
+
+        var frames = available / _channels;
         var scale = 1f / _channels;
 
         for (var frame = 0; frame < frames; frame++)
@@ -321,13 +371,27 @@ internal sealed class MultichannelToMonoSampleProvider : ISampleProvider
             var sum = 0f;
             for (var channel = 0; channel < _channels; channel++)
             {
-                sum += _buffer[frame * _channels + channel];
+                sum += interleaved[frame * _channels + channel];
             }
 
             buffer[frame] = sum * scale;
         }
 
+        var consumed = frames * _channels;
+        var remaining = available - consumed;
+        if (remaining > 0)
+        {
+            // Keep the tail (at most one partial frame, fewer than _channels
+            // samples) so the next call can pair it with fresh samples.
+            if (_leftover.Length < remaining)
+            {
+                _leftover = new float[remaining];
+            }
+
+            Array.Copy(interleaved, consumed, _leftover, 0, remaining);
+            _leftoverCount = remaining;
+        }
+
         return frames;
     }
 }
-

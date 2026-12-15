@@ -7,6 +7,7 @@
         xmlns:views="clr-namespace:FlmConsole.App.Views.Pages"
         xmlns:pages="clr-namespace:FlmConsole.App.ViewModels.Pages"
         xmlns:controls="clr-namespace:FlmConsole.App.Controls"
+        xmlns:services="clr-namespace:FlmConsole.App.Services"
         mc:Ignorable="d"
         Title="FLM Console"
         Icon="/Resources/app.ico"
@@ -16,7 +17,7 @@
         MinHeight="600"
         Background="{DynamicResource BgBrush}"
         FontFamily="{StaticResource UiFont}"
-        FontSize="13.5"
+        FontSize="14.5"
         TextOptions.TextFormattingMode="Display"
         WindowStartupLocation="Manual">
 
@@ -26,7 +27,7 @@
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
@@ -71,7 +72,7 @@
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Padding" Value="9,8" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
@@ -130,14 +131,14 @@
                             <TextBlock Text="F"
                                        HorizontalAlignment="Center"
                                        VerticalAlignment="Center"
-                                       FontSize="10"
+                                       FontSize="11.5"
                                        FontWeight="Bold"
                                        Foreground="White" />
                         </Border>
                         <TextBlock Text="FLM Console"
                                    Margin="8,0,0,0"
                                    VerticalAlignment="Center"
-                                   FontSize="12"
+                                   FontSize="13"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource TextMutedBrush}" />
                     </StackPanel>
@@ -256,7 +257,7 @@
                                                    Text="{Binding Label}"
                                                    Margin="10,0,0,0"
                                                    VerticalAlignment="Center"
-                                                   FontSize="13">
+                                                   FontSize="14">
                                             <TextBlock.Style>
                                                 <Style TargetType="TextBlock">
                                                     <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
@@ -288,7 +289,7 @@
                                                 </Style>
                                             </Border.Style>
                                             <TextBlock Text="{Binding Badge}"
-                                                       FontSize="10"
+                                                       FontSize="11.5"
                                                        FontWeight="SemiBold"
                                                        Foreground="{DynamicResource TextMutedBrush}" />
                                         </Border>
@@ -305,29 +306,21 @@
                             BorderBrush="{DynamicResource BorderSoftBrush}"
                             BorderThickness="1"
                             CornerRadius="6"
-                            Padding="9,8">
-                        <StackPanel Margin="0,0,0,0"
+                            Padding="9,8"
+                            Visibility="{Binding IsRailExpanded, Converter={StaticResource BoolToVisibility}}">
+                        <StackPanel x:Name="PerfContent"
+                                    Margin="0,0,0,0"
                                     Cursor="Hand"
                                     MouseLeftButtonUp="OnCyclePerfMetric"
                                     ToolTip="点击切换 NPU / iGPU / CPU / 内存">
-                            <StackPanel.Style>
-                                <Style TargetType="StackPanel">
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding IsRailExpanded}" Value="False">
-                                            <Setter Property="Visibility" Value="Collapsed" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </StackPanel.Style>
-
                             <Grid>
                                 <TextBlock Text="{Binding PerfLabel}"
-                                           FontSize="10.5"
+                                           FontSize="12"
                                            FontWeight="SemiBold"
                                            Foreground="{DynamicResource TextSoftBrush}" />
                                 <TextBlock Text="&gt;"
                                            HorizontalAlignment="Right"
-                                           FontSize="10"
+                                           FontSize="11.5"
                                            Foreground="{DynamicResource TextFaintBrush}" />
                             </Grid>
 
@@ -338,7 +331,7 @@
                                        Foreground="{DynamicResource TextStrongBrush}" />
 
                             <TextBlock Text="{Binding PerfSub}"
-                                       FontSize="10.5"
+                                       FontSize="12"
                                        TextTrimming="CharacterEllipsis"
                                        Foreground="{DynamicResource TextSoftBrush}" />
 
@@ -354,16 +347,13 @@
                                 <Polyline.Points>
                                     <MultiBinding Converter="{StaticResource SamplesToPoints}">
                                         <Binding Path="PerfHistory" />
-                                        <Binding Path="ActualWidth" ElementName="PerfSparkWidth" />
+                                        <Binding Path="ActualWidth" ElementName="PerfContent" />
                                         <Binding Path="Height" ElementName="PerfSparkHost" />
                                         <Binding Path="PerfRevision" />
                                     </MultiBinding>
                                 </Polyline.Points>
 
                             </Polyline>
-
-                            <!-- Zero-width anchor that reports the card's inner width. -->
-                            <Border x:Name="PerfSparkWidth" Height="0" Width="180" />
                         </StackPanel>
                     </Border>
 
@@ -374,7 +364,7 @@
                             ToolTip="折叠 / 展开侧栏">
                         <Grid HorizontalAlignment="Center">
                             <TextBlock FontFamily="Segoe MDL2 Assets"
-                                       FontSize="12"
+                                       FontSize="13"
                                        HorizontalAlignment="Center"
                                        Foreground="{DynamicResource TextSoftBrush}">
                                 <TextBlock.Style>
@@ -400,7 +390,6 @@
             <Grid.RowDefinitions>
                 <RowDefinition Height="60" />
                 <RowDefinition Height="*" />
-                <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
             <!-- top bar -->
@@ -413,7 +402,7 @@
                     <StackPanel VerticalAlignment="Center">
                         <TextBlock Text="{Binding PageTitle}" Style="{StaticResource H1Text}" />
                         <TextBlock Text="{Binding PageSubtitle}"
-                                   FontSize="11.5"
+                                   FontSize="12.5"
                                    Margin="0,1,0,0"
                                    Foreground="{DynamicResource TextSoftBrush}" />
                     </StackPanel>
@@ -465,7 +454,7 @@
                                             Background="{DynamicResource BgElevatedBrush}"
                                             VerticalAlignment="Center">
                                         <TextBlock FontFamily="Segoe MDL2 Assets"
-                                                   FontSize="12"
+                                                   FontSize="13"
                                                    HorizontalAlignment="Center"
                                                    VerticalAlignment="Center">
                                             <TextBlock.Style>
@@ -490,18 +479,18 @@
                                     <StackPanel Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center">
                                         <Grid>
                                             <TextBlock Text="{Binding TranscriptionActivityTitle}"
-                                                       FontSize="11.5"
+                                                       FontSize="12.5"
                                                        FontWeight="SemiBold"
                                                        Foreground="{DynamicResource TextStrongBrush}"
                                                        TextTrimming="CharacterEllipsis" />
                                             <TextBlock Text="{Binding TranscriptionActivityTime}"
                                                        HorizontalAlignment="Right"
                                                        FontFamily="{StaticResource MonoFont}"
-                                                       FontSize="10"
+                                                       FontSize="11.5"
                                                        Foreground="{DynamicResource TextMutedBrush}" />
                                         </Grid>
                                         <TextBlock Text="{Binding TranscriptionActivityDetail}"
-                                                   FontSize="10.5"
+                                                   FontSize="12"
                                                    Margin="0,1,0,0"
                                                    TextTrimming="CharacterEllipsis">
                                             <TextBlock.Style>
@@ -590,7 +579,7 @@
                                             Background="{DynamicResource BgElevatedBrush}"
                                             VerticalAlignment="Center">
                                         <TextBlock FontFamily="Segoe MDL2 Assets"
-                                                   FontSize="12"
+                                                   FontSize="13"
                                                    HorizontalAlignment="Center"
                                                    VerticalAlignment="Center">
                                             <TextBlock.Style>
@@ -615,18 +604,18 @@
                                     <StackPanel Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center">
                                         <Grid>
                                             <TextBlock Text="{Binding DownloadActivityTitle}"
-                                                       FontSize="11.5"
+                                                       FontSize="12.5"
                                                        FontWeight="SemiBold"
                                                        Foreground="{DynamicResource TextStrongBrush}"
                                                        TextTrimming="CharacterEllipsis" />
                                             <TextBlock Text="{Binding DownloadActivityTime}"
                                                        HorizontalAlignment="Right"
                                                        FontFamily="{StaticResource MonoFont}"
-                                                       FontSize="10"
+                                                       FontSize="11.5"
                                                        Foreground="{DynamicResource TextMutedBrush}" />
                                         </Grid>
                                         <TextBlock Text="{Binding DownloadActivityDetail}"
-                                                   FontSize="10.5"
+                                                   FontSize="12"
                                                    Margin="0,1,0,0"
                                                    TextTrimming="CharacterEllipsis">
                                             <TextBlock.Style>
@@ -671,6 +660,131 @@
                             </Grid>
                         </Border>
 
+                        <Border Width="214"
+                                Height="44"
+                                Margin="0,0,8,0"
+                                CornerRadius="10"
+                                BorderThickness="1"
+                                VerticalAlignment="Center"
+                                Cursor="Hand"
+                                ClipToBounds="True"
+                                ToolTip="打开设置"
+                                MouseLeftButtonUp="OnUpdateActivityClick"
+                                Visibility="{Binding IsUpdateActivityVisible, Converter={StaticResource BoolToVisibility}}">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Setter Property="Background" Value="{DynamicResource PurpleBgBrush}" />
+                                    <Setter Property="BorderBrush" Value="{DynamicResource PurpleBorderBrush}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding UpdateActivityDone}" Value="True">
+                                            <Setter Property="Background" Value="{DynamicResource GreenBgBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource GreenBorderBrush}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding UpdateActivityFailed}" Value="True">
+                                            <Setter Property="Background" Value="{DynamicResource RedBgBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource RedBorderBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="*" />
+                                    <RowDefinition Height="2" />
+                                </Grid.RowDefinitions>
+
+                                <Grid Grid.Row="0" Margin="9,5,9,4">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <Border Width="22" Height="22"
+                                            CornerRadius="6"
+                                            Background="{DynamicResource BgElevatedBrush}"
+                                            VerticalAlignment="Center">
+                                        <TextBlock FontFamily="Segoe MDL2 Assets"
+                                                   FontSize="13"
+                                                   HorizontalAlignment="Center"
+                                                   VerticalAlignment="Center">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Text" Value="&#xE895;" />
+                                                    <Setter Property="Foreground" Value="{DynamicResource PurpleBrush}" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding UpdateActivityDone}" Value="True">
+                                                            <Setter Property="Text" Value="&#xE73E;" />
+                                                            <Setter Property="Foreground" Value="{DynamicResource GreenBrush}" />
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding UpdateActivityFailed}" Value="True">
+                                                            <Setter Property="Text" Value="&#xE7BA;" />
+                                                            <Setter Property="Foreground" Value="{DynamicResource RedBrush}" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </Border>
+
+                                    <StackPanel Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center">
+                                        <Grid>
+                                            <TextBlock Text="{Binding UpdateActivityTitle}"
+                                                       FontSize="12.5"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource TextStrongBrush}"
+                                                       TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding UpdateActivityTime}"
+                                                       HorizontalAlignment="Right"
+                                                       FontFamily="{StaticResource MonoFont}"
+                                                       FontSize="11.5"
+                                                       Foreground="{DynamicResource TextMutedBrush}" />
+                                        </Grid>
+                                        <TextBlock Text="{Binding UpdateActivityDetail}"
+                                                   FontSize="12"
+                                                   Margin="0,1,0,0"
+                                                   TextTrimming="CharacterEllipsis">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Foreground" Value="{DynamicResource PurpleBrush}" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding UpdateActivityDone}" Value="True">
+                                                            <Setter Property="Foreground" Value="{DynamicResource GreenBrush}" />
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding UpdateActivityFailed}" Value="True">
+                                                            <Setter Property="Foreground" Value="{DynamicResource RedBrush}" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </StackPanel>
+                                </Grid>
+
+                                <ProgressBar Grid.Row="1"
+                                             Height="2"
+                                             Margin="1,0,1,1"
+                                             Minimum="0"
+                                             Maximum="100"
+                                             Value="{Binding UpdateActivityPercent}"
+                                             IsIndeterminate="{Binding IsUpdateActivityIndeterminate}"
+                                             Background="{DynamicResource BorderSoftBrush}">
+                                    <ProgressBar.Style>
+                                        <Style TargetType="ProgressBar">
+                                            <Setter Property="Foreground" Value="{DynamicResource PurpleBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding UpdateActivityDone}" Value="True">
+                                                    <Setter Property="Foreground" Value="{DynamicResource GreenBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding UpdateActivityFailed}" Value="True">
+                                                    <Setter Property="Foreground" Value="{DynamicResource RedBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </ProgressBar.Style>
+                                </ProgressBar>
+                            </Grid>
+                        </Border>
+
                         <Button Style="{StaticResource IconButton}"
                                 Command="{Binding ToggleThemeCommand}"
                                 ToolTip="切换主题">
@@ -687,17 +801,6 @@
                  instant and keeps its scroll position -->
             <controls:PageHost Grid.Row="1" Page="{Binding CurrentPage}" />
 
-            <!-- status bar -->
-            <Border Grid.Row="2"
-                    Background="{DynamicResource BgPanelBrush}"
-                    BorderBrush="{DynamicResource BorderSoftBrush}"
-                    BorderThickness="0,1,0,0"
-                    Padding="16,5">
-                <TextBlock Text="{Binding FooterText}"
-                           FontSize="10.5"
-                           Foreground="{DynamicResource TextFaintBrush}"
-                           TextTrimming="CharacterEllipsis" />
-            </Border>
         </Grid>
 
         <!-- ======================================================= toasts -->
@@ -730,17 +833,33 @@
                             <Ellipse Grid.Column="0"
                                      Width="7" Height="7"
                                      VerticalAlignment="Top"
-                                     Margin="0,5,0,0"
-                                     Fill="{Binding Kind, Converter={StaticResource ToastKindToBrush}}" />
+                                     Margin="0,5,0,0">
+                                <Ellipse.Style>
+                                    <Style TargetType="Ellipse">
+                                        <Setter Property="Fill" Value="{DynamicResource BlueBrush}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Kind}" Value="{x:Static services:ToastKind.Success}">
+                                                <Setter Property="Fill" Value="{DynamicResource GreenBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding Kind}" Value="{x:Static services:ToastKind.Warning}">
+                                                <Setter Property="Fill" Value="{DynamicResource AmberBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding Kind}" Value="{x:Static services:ToastKind.Error}">
+                                                <Setter Property="Fill" Value="{DynamicResource RedBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Ellipse.Style>
+                            </Ellipse>
 
                             <StackPanel Grid.Column="1" Margin="9,0,6,0">
                                 <TextBlock Text="{Binding Title}"
-                                           FontSize="12.5"
+                                           FontSize="13.5"
                                            FontWeight="SemiBold"
                                            TextWrapping="Wrap"
                                            Foreground="{DynamicResource TextStrongBrush}" />
                                 <TextBlock Text="{Binding Detail}"
-                                           FontSize="11.5"
+                                           FontSize="12.5"
                                            Margin="0,2,0,0"
                                            TextWrapping="Wrap"
                                            Foreground="{DynamicResource TextMutedBrush}"
@@ -754,7 +873,7 @@
                                     VerticalAlignment="Top">
                                 <TextBlock Text="&#xE711;"
                                            FontFamily="Segoe MDL2 Assets"
-                                           FontSize="10"
+                                           FontSize="11.5"
                                            Foreground="{DynamicResource TextFaintBrush}" />
                             </Button>
                         </Grid>

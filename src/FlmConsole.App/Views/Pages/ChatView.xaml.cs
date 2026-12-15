@@ -7,9 +7,37 @@ namespace FlmConsole.App.Views.Pages;
 
 public partial class ChatView : UserControl
 {
+    private const double FollowBottomThreshold = 24;
+    private bool _followOutput = true;
+
     public ChatView()
     {
         InitializeComponent();
+        MessageScroll.ScrollChanged += OnMessageScrollChanged;
+    }
+
+    /// <summary>
+    /// Follows new messages and streaming text only while the reader is already
+    /// at the bottom; scrolling up to re-read must not be interrupted.
+    /// </summary>
+    private void OnMessageScrollChanged(object sender, ScrollChangedEventArgs e)
+    {
+        if (e.ExtentHeightChange != 0)
+        {
+            if (MessageScroll.ScrollableHeight <= FollowBottomThreshold)
+            {
+                _followOutput = true;
+            }
+
+            if (_followOutput && MessageScroll.ScrollableHeight > 0)
+            {
+                MessageScroll.ScrollToEnd();
+            }
+
+            return;
+        }
+
+        _followOutput = MessageScroll.ScrollableHeight - MessageScroll.VerticalOffset <= FollowBottomThreshold;
     }
 
     private void OnInputPreviewKeyDown(object sender, KeyEventArgs e)

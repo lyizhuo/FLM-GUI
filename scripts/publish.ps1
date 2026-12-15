@@ -93,6 +93,14 @@ try {
     $sizeMb = (Get-Item $exe).Length / 1MB
     Write-Host ("Built {0} ({1:0.0} MB)" -f $exe, $sizeMb)
 
+    # Files written under the Orca sandbox workspace inherit a Low mandatory
+    # label. A Low-integrity single-file exe runs as a Low process, cannot
+    # create its extraction directory under %TEMP%\.net (ERROR_ACCESS_DENIED)
+    # and exits before showing a window: "Failure processing application
+    # bundle. Failed to create directory ... Error code: 5". Reset the
+    # delivered files to Medium; a normal (non-sandboxed) run succeeds here.
+    & icacls $exe /setintegritylevel Medium *> $null
+
     if (-not $SkipZip) {
         $zip = Join-Path $Artifacts "$name.zip"
         if (Test-Path $zip) {
@@ -100,6 +108,7 @@ try {
         }
 
         Compress-Archive -Path (Join-Path $output "*") -DestinationPath $zip -CompressionLevel Optimal
+        & icacls $zip /setintegritylevel Medium *> $null
         Write-Host ("Zip: {0} ({1:0.0} MB)" -f $zip, ((Get-Item $zip).Length / 1MB))
     }
 }

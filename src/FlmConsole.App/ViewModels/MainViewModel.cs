@@ -13,6 +13,7 @@ using FlmConsole.Core.Cli;
 using FlmConsole.Core.Hosting;
 using FlmConsole.Core.Http;
 using FlmConsole.Core.Server;
+using FlmConsole.Core.Update;
 using Microsoft.Extensions.Logging;
 
 namespace FlmConsole.App.ViewModels;
@@ -50,11 +51,13 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private readonly IFlmServerHost _serverHost;
     private readonly IFlmServerClient _client;
     private readonly IModelDownloadService _downloads;
-    private readonly IModelPathService _modelPath;
     private readonly ISystemMetricsSampler _metrics;
     private readonly ILogger<MainViewModel> _logger;
     private readonly DispatcherTimer _deviceTimer;
     private readonly CancellationTokenSource _lifetime = new();
+    private readonly SemaphoreSlim _activationGate = new(1, 1);
+    private int _navGeneration;
+    private int _disposed;
 
     /// <summary>
     /// Server and download services raise events from worker threads. All
@@ -73,6 +76,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         OverviewViewModel overview,
         ModelsViewModel models,
         TranscriptionViewModel transcription,
+        TranslationViewModel translation,
         ChatViewModel chat,
         ServerViewModel server,
         StorageViewModel storage,
@@ -85,13 +89,13 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         _serverHost = serverHost;
         _client = client;
         _downloads = downloads;
-        _modelPath = modelPath;
         _metrics = metrics;
         _logger = logger;
 
         Overview = overview;
         Models = models;
         Transcription = transcription;
+        Translation = translation;
         Chat = chat;
         Server = server;
         Storage = storage;
@@ -102,6 +106,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             new NavigationItem { Key = "overview", Label = "总览", Icon = "\uE80F", Page = overview },
             new NavigationItem { Key = "models", Label = "模型库", Icon = "\uE8B7", Page = models },
             new NavigationItem { Key = "asr", Label = "语音转写", Icon = "\uE720", Page = transcription },
+            new NavigationItem { Key = "translate", Label = "翻译", Icon = "\uE8C1", Page = translation },
             new NavigationItem { Key = "chat", Label = "对话", Icon = "\uE8BD", Page = chat },
             new NavigationItem { Key = "server", Label = "服务与 API", Icon = "\uE968", Page = server },
             new NavigationItem { Key = "storage", Label = "存储与路径", Icon = "\uE8B7", Page = storage },
@@ -147,14 +152,14 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         };
 
         _deviceTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
-        _deviceTimer.Tick += async (_, _) => await PollDevicesAsync().ConfigureAwait(true);
+        _deviceTimer.Tick += OnDeviceTimerTick;
 
-        _theme.ThemeChanged += (_, _) => OnPropertyChanged(nameof(IsDarkTheme));
         _serverHost.StateChanged += OnServerStateChanged;
         _serverHost.LogReceived += OnServerLogReceived;
         Transcription.PropertyChanged += OnTranscriptionPropertyChanged;
         _notifications.Raised += OnToastRaised;
         _downloads.ProgressChanged += OnDownloadProgress;
+        Settings.PropertyChanged += OnSettingsPropertyChanged;
     }
 
     // ---------------------------------------------------------------- pages
@@ -164,6 +169,8 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     public ModelsViewModel Models { get; }
 
     public TranscriptionViewModel Transcription { get; }
+
+    public TranslationViewModel Translation { get; }
 
     public ChatViewModel Chat { get; }
 
@@ -190,13 +197,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private string _pageSubtitle = "FastFlowLM 运行时、模型与服务的集中控制台";
 
     [ObservableProperty]
-    private string _serverStatusText = "已停止";
-
-    [ObservableProperty]
     private bool _isServerRunning;
-
-    [ObservableProperty]
-    private string _footerText = string.Empty;
 
     [ObservableProperty]
     private double _npuPercent;
@@ -262,10 +263,42 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     private DispatcherTimer? _downloadActivityTimer;
     private readonly Dictionary<string, DownloadProgress> _activeDownloads = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, DownloadProgress> _downloadBatchFinished = new(StringComparer.OrdinalIgnoreCase);
+
+    [ObservableProperty]
+    private bool _isUpdateActivityVisible;
+
+    [ObservableProperty]
+    private string _updateActivityTitle = "更新 FLM Core";
+
+    [ObservableProperty]
+    private string _updateActivityDetail = string.Empty;
+
+    [ObservableProperty]
+    private string _updateActivityTime = string.Empty;
+
+    [ObservableProperty]
+    private double _updateActivityPercent;
+
+    [ObservableProperty]
+    private bool _updateActivityDone;
+
+    [ObservableProperty]
+    private bool _updateActivityFailed;
+
+    [ObservableProperty]
+    private bool _updateActivityRunning;
+
+    [ObservableProperty]
+    private bool _isUpdateActivityIndeterminate;
+
+    private DispatcherTimer? _updateActivityTimer;
+    private string? _updateFromVersion;
+    private string? _updateToVersion;
 
     /// <summary>
     /// Which reading the rail's performance card shows. Clicking the card
-    /// cycles NPU -> iGPU -> memory, as a 64px-tall card cannot host tabs.
+    /// cycles NPU -> iGPU -> CPU -> memory, as a 64px-tall card cannot host tabs.
     /// </summary>
     [ObservableProperty]
     private PerfMetric _perfMetric = PerfMetric.Npu;
@@ -313,34 +346,20 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty]
     private bool _isRailExpanded = true;
 
-    /// <summary>
-    /// The rail's column width. A GridLength so the same value drives layout
-    /// without a converter.
-    /// </summary>
-    public GridLength RailWidth => IsRailExpanded
-        ? new GridLength(ExpandedRailWidth)
-        : new GridLength(CollapsedRailWidth);
-
-    private const double ExpandedRailWidth = 232;
-    private const double CollapsedRailWidth = 64;
-
-    partial void OnIsRailExpandedChanged(bool value) => OnPropertyChanged(nameof(RailWidth));
-
-    public bool IsDarkTheme => _theme.Current == AppTheme.Dark;
-
     /// <summary>Live toasts shown in the corner.</summary>
     public ObservableCollection<ToastMessage> Toasts { get; } = [];
 
     // ---------------------------------------------------------------- commands
 
-    [RelayCommand]
+    [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task NavigateAsync(NavigationItem? item)
     {
-        if (item is null)
+        if (item is null || Volatile.Read(ref _disposed) != 0)
         {
             return;
         }
 
+        var generation = Interlocked.Increment(ref _navGeneration);
         foreach (var nav in Navigation)
         {
             nav.IsActive = ReferenceEquals(nav, item);
@@ -354,6 +373,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             OverviewViewModel => "FastFlowLM 运行时、模型与服务的集中控制台",
             ModelsViewModel => "浏览目录、下载与更新本地模型",
             TranscriptionViewModel => "把音频转成文本，支持流式输出",
+            TranslationViewModel => "单轮翻译 · 不携带历史",
             ChatViewModel => "直接与已加载的模型对话",
             ServerViewModel => "服务模式配置、端点与实时状态",
             StorageViewModel => "模型目录、磁盘占用与 FLM Core 安装",
@@ -361,8 +381,28 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             _ => string.Empty,
         };
 
+        await ActivatePageAsync(item, generation).ConfigureAwait(true);
+    }
+
+    /// <summary>
+    /// Loads the selected page without overlapping another page's activation.
+    /// A newer navigation supersedes one that has not started loading yet, while
+    /// the navigation UI itself switches immediately so the rail stays usable
+    /// during a slow first load.
+    /// </summary>
+    private async Task ActivatePageAsync(NavigationItem item, int generation)
+    {
+        var acquired = false;
         try
         {
+            await _activationGate.WaitAsync(_lifetime.Token).ConfigureAwait(true);
+            acquired = true;
+
+            if (generation != Volatile.Read(ref _navGeneration))
+            {
+                return;
+            }
+
             await item.Page.ActivateAsync(_lifetime.Token).ConfigureAwait(true);
         }
         catch (OperationCanceledException)
@@ -373,6 +413,13 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         {
             _logger.LogError(ex, "Failed to activate the {Page} page", item.Key);
             _notifications.Error("页面加载失败", ex.Message);
+        }
+        finally
+        {
+            if (acquired)
+            {
+                _activationGate.Release();
+            }
         }
     }
 
@@ -386,6 +433,10 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     [RelayCommand]
     private async Task OpenDownloadActivityAsync() =>
         await NavigateAsync(Navigation.FirstOrDefault(n => n.Key == "models")).ConfigureAwait(true);
+
+    [RelayCommand]
+    private async Task OpenUpdateActivityAsync() =>
+        await NavigateAsync(Navigation.FirstOrDefault(n => n.Key == "settings")).ConfigureAwait(true);
 
     [RelayCommand]
     private void ToggleRail() => IsRailExpanded = !IsRailExpanded;
@@ -403,13 +454,15 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     public async Task InitializeAsync()
     {
-        RecordActivity("应用启动");
-        UpdateFooter();
-        await NavigateAsync(Navigation[0]).ConfigureAwait(true);
         _deviceTimer.Start();
+        RecordActivity("应用启动");
+        await NavigateAsync(Navigation[0]).ConfigureAwait(true);
     }
 
     private bool _sampling;
+
+    private async void OnDeviceTimerTick(object? sender, EventArgs e) =>
+        await PollDevicesAsync().ConfigureAwait(true);
 
     private async Task PollDevicesAsync()
     {
@@ -433,6 +486,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             {
                 _lastSnapshot = null;
                 Overview.ApplyDeviceSnapshot(null);
+                Server.ApplyDeviceSnapshot(null);
                 return;
             }
 
@@ -442,11 +496,13 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             {
                 _lastSnapshot = null;
                 Overview.ApplyDeviceSnapshot(null);
+                Server.ApplyDeviceSnapshot(null);
                 return;
             }
 
             var snapshot = await _client.GetDevicesAsync(_lifetime.Token).ConfigureAwait(true);
             Overview.ApplyDeviceSnapshot(snapshot);
+            Server.ApplyDeviceSnapshot(snapshot);
             ApplyDeviceSnapshot(snapshot);
         }
         catch (OperationCanceledException)
@@ -517,15 +573,6 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         IsServerRunning = state == ServerState.Running;
         _logger.LogInformation("Server state: {State}", state);
         RecordServerState(state);
-        ServerStatusText = state switch
-        {
-            ServerState.Stopped => "已停止",
-            ServerState.Starting => "启动中",
-            ServerState.Running => "运行中",
-            ServerState.Stopping => "停止中",
-            ServerState.Failed => "启动失败",
-            _ => "未知",
-        };
 
         var serverNav = Navigation.FirstOrDefault(n => n.Key == "server");
         if (serverNav is not null)
@@ -540,11 +587,20 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             serverNav.IsBadgeAccent = state == ServerState.Running;
         }
 
-        UpdateFooter();
         Overview.SyncServerState(state, Server.CurrentSettings);
         Server.SyncServerState(state);
         Chat.SyncServerState(state);
         Transcription.SyncServerState(state);
+        Translation.SyncServerState(state);
+
+        // A snapshot from the previous run must not keep the server page showing
+        // queued work or a busy accelerator after the process is gone.
+        if (state != ServerState.Running)
+        {
+            _lastSnapshot = null;
+            Overview.ApplyDeviceSnapshot(null);
+            Server.ApplyDeviceSnapshot(null);
+        }
     }
 
     private void OnToastRaised(object? sender, ToastMessage message)
@@ -613,32 +669,31 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             case DownloadState.Preparing:
             case DownloadState.Downloading:
             case DownloadState.Verifying:
+                // Nothing was in flight: this starts a fresh batch.
+                if (_activeDownloads.Count == 0)
+                {
+                    _downloadBatchFinished.Clear();
+                }
+
                 _activeDownloads[progress.Tag] = progress;
                 ShowDownloadRunning();
                 break;
             case DownloadState.Completed:
+            case DownloadState.Failed:
+            case DownloadState.Cancelled:
                 _activeDownloads.Remove(progress.Tag);
+                _downloadBatchFinished[progress.Tag] = progress;
                 if (_activeDownloads.Count > 0)
                 {
+                    // More downloads are still running: keep the merged card
+                    // instead of flashing a terminal state the next tick replaces.
                     ShowDownloadRunning();
                 }
                 else
                 {
-                    ShowDownloadFinished("下载完成", progress.Tag, done: true,
-                        hideAfter: TimeSpan.FromSeconds(6));
+                    ShowDownloadBatchFinished();
                 }
 
-                break;
-            case DownloadState.Failed:
-                _activeDownloads.Remove(progress.Tag);
-                ShowDownloadFinished("下载失败",
-                    progress.Message is { Length: > 0 } message ? Shorten(message, 60) : progress.Tag,
-                    done: false, hideAfter: TimeSpan.FromSeconds(8));
-                break;
-            case DownloadState.Cancelled:
-                _activeDownloads.Remove(progress.Tag);
-                ShowDownloadFinished("下载已取消", progress.Tag, done: false,
-                    hideAfter: TimeSpan.FromSeconds(5));
                 break;
         }
     }
@@ -651,6 +706,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         }
 
         _downloadActivityTimer?.Stop();
+        _downloadActivityTimer = null;
         var items = _activeDownloads.Values;
         var totalBytes = items.Sum(d => d.BytesTotal ?? 0);
         var downloadedBytes = items.Sum(d => d.BytesDownloaded ?? 0);
@@ -659,26 +715,92 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             : items.Average(d => d.Percent ?? 0);
         var first = items.First();
         var count = _activeDownloads.Count;
+        var indeterminate = items.Any(d => d.Percent is null);
 
         IsDownloadActivityVisible = true;
         DownloadActivityDone = false;
         DownloadActivityFailed = false;
         DownloadActivityRunning = true;
-        IsDownloadActivityIndeterminate = items.Any(d => d.Percent is null);
+        IsDownloadActivityIndeterminate = indeterminate;
         DownloadActivityPercent = Math.Clamp(percent, 0, 100);
         DownloadActivityTitle = count > 1 ? $"下载 {count} 个模型" : "下载模型";
-        DownloadActivityTime = $"{percent:0}%";
+        DownloadActivityTime = indeterminate ? string.Empty : $"{percent:0}%";
         DownloadActivityDetail = totalBytes > 0
             ? $"{first.Tag}{(count > 1 ? " 等" : string.Empty)} · {FormatBytes(downloadedBytes)} / {FormatBytes(totalBytes)}"
             : first.Tag;
     }
 
-    private void ShowDownloadFinished(string title, string detail, bool done, TimeSpan hideAfter)
+    /// <summary>
+    /// Shows one terminal card for the batch that just drained, summarising
+    /// completed, failed and cancelled downloads accurately.
+    /// </summary>
+    private void ShowDownloadBatchFinished()
+    {
+        var finished = _downloadBatchFinished.Values.ToList();
+        _downloadBatchFinished.Clear();
+
+        var succeeded = finished.Count(d => d.State == DownloadState.Completed);
+        var failed = finished.Where(d => d.State == DownloadState.Failed).ToList();
+        var cancelled = finished.Count(d => d.State == DownloadState.Cancelled);
+
+        if (failed.Count == 0 && cancelled == 0)
+        {
+            var detail = finished.Count > 1
+                ? $"{finished.Count} 个模型"
+                : finished.LastOrDefault()?.Tag ?? string.Empty;
+            ShowDownloadFinished("下载完成", detail, done: true, hideAfter: TimeSpan.FromSeconds(6));
+            return;
+        }
+
+        if (failed.Count == 0)
+        {
+            if (succeeded == 0)
+            {
+                var cancelledTag = finished.LastOrDefault()?.Tag ?? string.Empty;
+                ShowDownloadFinished("下载已取消", cancelledTag, done: false,
+                    hideAfter: TimeSpan.FromSeconds(5));
+            }
+            else
+            {
+                var title = cancelled == 1 ? "下载完成 · 1 已取消" : $"下载完成 · {cancelled} 已取消";
+                ShowDownloadFinished(title, $"{succeeded} 个完成", done: true,
+                    hideAfter: TimeSpan.FromSeconds(6));
+            }
+
+            return;
+        }
+
+        var lastFailure = failed[^1];
+        var failureDetail = lastFailure.Message is { Length: > 0 } message
+            ? Shorten(message, 60)
+            : lastFailure.Tag;
+        var counts = new List<string>(3);
+        if (succeeded > 0)
+        {
+            counts.Add($"完成 {succeeded}");
+        }
+
+        counts.Add(failed.Count == 1 ? "失败 1" : $"失败 {failed.Count}");
+        if (cancelled > 0)
+        {
+            counts.Add($"取消 {cancelled}");
+        }
+
+        var summaryTitle = succeeded > 0
+            ? failed.Count == 1 ? "下载完成 · 1 失败" : $"下载完成 · {failed.Count} 失败"
+            : failed.Count == 1 ? "下载失败" : $"下载失败 · {failed.Count} 个";
+        var summaryDetail = Shorten($"{string.Join(" · ", counts)} · {failureDetail}", 60);
+        ShowDownloadFinished(summaryTitle, summaryDetail, done: false, hideAfter: TimeSpan.FromSeconds(8),
+            failed: true);
+    }
+
+    private void ShowDownloadFinished(string title, string detail, bool done, TimeSpan hideAfter,
+        bool failed = false)
     {
         _downloadActivityTimer?.Stop();
         IsDownloadActivityVisible = true;
         DownloadActivityDone = done;
-        DownloadActivityFailed = !done;
+        DownloadActivityFailed = failed && !done;
         DownloadActivityRunning = false;
         IsDownloadActivityIndeterminate = false;
         DownloadActivityPercent = done ? 100 : 0;
@@ -686,13 +808,106 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         DownloadActivityDetail = detail;
         DownloadActivityTime = string.Empty;
 
-        _downloadActivityTimer = new DispatcherTimer { Interval = hideAfter };
-        _downloadActivityTimer.Tick += (_, _) =>
+        var timer = new DispatcherTimer { Interval = hideAfter };
+        timer.Tick += (_, _) =>
         {
-            _downloadActivityTimer.Stop();
-            IsDownloadActivityVisible = false;
+            timer.Stop();
+            // A newer card owns the timer field now; this one must not hide it.
+            if (ReferenceEquals(_downloadActivityTimer, timer))
+            {
+                IsDownloadActivityVisible = false;
+            }
         };
-        _downloadActivityTimer.Start();
+        _downloadActivityTimer = timer;
+        timer.Start();
+    }
+
+    private void OnSettingsPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is not (
+            nameof(SettingsViewModel.IsInstalling) or
+            nameof(SettingsViewModel.InstallProgress) or
+            nameof(SettingsViewModel.IsInstallProgressIndeterminate) or
+            nameof(SettingsViewModel.InstallProgressDetail) or
+            nameof(SettingsViewModel.UpdateStatusText)))
+        {
+            return;
+        }
+
+        if (_dispatcher.HasShutdownStarted)
+        {
+            return;
+        }
+
+        if (!_dispatcher.CheckAccess())
+        {
+            _dispatcher.BeginInvoke(
+                new Action(() => OnSettingsPropertyChanged(sender, e)),
+                DispatcherPriority.DataBind);
+            return;
+        }
+
+        if (Settings.IsInstalling)
+        {
+            var versions = Settings.UpdateVersions;
+            _updateFromVersion = versions.From;
+            _updateToVersion = versions.To;
+
+            _updateActivityTimer?.Stop();
+            if (!UpdateActivityRunning)
+            {
+                RecordActivity($"开始更新 FLM Core · v{_updateToVersion}");
+            }
+
+            IsUpdateActivityVisible = true;
+            UpdateActivityRunning = true;
+            UpdateActivityDone = false;
+            UpdateActivityFailed = false;
+            UpdateActivityTitle = "正在更新 FLM Core";
+            UpdateActivityPercent = Settings.InstallProgress;
+            IsUpdateActivityIndeterminate = Settings.IsInstallProgressIndeterminate &&
+                                            Settings.InstallProgress <= 0;
+            UpdateActivityDetail = Settings.InstallProgressDetail;
+            UpdateActivityTime = IsUpdateActivityIndeterminate
+                ? string.Empty
+                : $"{UpdateActivityPercent:0}%";
+            return;
+        }
+
+        if (!IsUpdateActivityVisible || !UpdateActivityRunning)
+        {
+            return;
+        }
+
+        var succeeded = !Settings.IsInstallFailed;
+        UpdateActivityRunning = false;
+        IsUpdateActivityIndeterminate = false;
+        UpdateActivityPercent = succeeded ? 100 : 0;
+        UpdateActivityDone = succeeded;
+        UpdateActivityFailed = !succeeded;
+        UpdateActivityTitle = succeeded ? "FLM Core 已更新" : "FLM Core 更新失败";
+        UpdateActivityDetail = succeeded
+            ? _updateFromVersion is not null && _updateToVersion is not null
+                ? $"v{_updateFromVersion} → v{_updateToVersion}"
+                : Settings.UpdateStatusText
+            : Settings.UpdateStatusText;
+        UpdateActivityTime = string.Empty;
+        RecordActivity(succeeded
+            ? $"FLM Core 更新完成 · v{_updateToVersion}"
+            : "FLM Core 更新失败");
+        ScheduleUpdateActivityHide(TimeSpan.FromSeconds(succeeded ? 8 : 10));
+    }
+
+    private void ScheduleUpdateActivityHide(TimeSpan delay)
+    {
+        _updateActivityTimer?.Stop();
+        _updateActivityTimer = new DispatcherTimer { Interval = delay };
+        _updateActivityTimer.Tick += (_, _) =>
+        {
+            _updateActivityTimer.Stop();
+            IsUpdateActivityVisible = false;
+        };
+        _updateActivityTimer.Start();
     }
 
     private static string FormatBytes(long bytes) =>
@@ -886,14 +1101,6 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private static string Shorten(string text, int maxLength) =>
         text.Length <= maxLength ? text : text[..maxLength] + "…";
 
-    private void UpdateFooter()
-    {
-        var path = _modelPath.CurrentPath;
-        FooterText = IsServerRunning
-            ? $"服务运行中 · {_client.Options.ApiBaseUrl}"
-            : $"服务未运行 · 模型目录 {path}";
-    }
-
     [RelayCommand]
     private void CyclePerfMetric()
     {
@@ -932,11 +1139,6 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             _hasNpuUtilization = true;
         }
 
-        if (snapshot.Gpu?.UtilizationPercent is { } gpu && _lastMetrics?.GpuPercent is null)
-        {
-            Append(_gpuSamples, gpu);
-        }
-
         RenderPerfMetric();
 
         static void Append(List<double> series, double value)
@@ -951,6 +1153,30 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     private void RenderPerfMetric()
     {
+        if (PerfMetric == PerfMetric.Npu && !_hasNpuUtilization)
+        {
+            PerfLabel = "NPU 状态";
+            PerfValue = _lastSnapshot is { ActiveRequests: > 0 }
+                ? "占用"
+                : _lastMetrics?.NpuPresent is true ? "可用" : "—";
+            PerfSub = _lastMetrics?.NpuName ?? "设备读数不可用";
+            HasPerfReadings = false;
+            PerfHistory.Clear();
+            PerfRevision++;
+            return;
+        }
+
+        if (PerfMetric == PerfMetric.Gpu && _gpuSamples.Count == 0)
+        {
+            PerfLabel = "iGPU 负载";
+            PerfValue = "—";
+            PerfSub = _lastMetrics?.GpuName ?? "设备读数不可用";
+            HasPerfReadings = false;
+            PerfHistory.Clear();
+            PerfRevision++;
+            return;
+        }
+
         var samples = PerfMetric switch
         {
             PerfMetric.Gpu => _gpuSamples,
@@ -974,28 +1200,15 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             ? "设备读数不可用"
             : PerfMetric switch
             {
-                PerfMetric.Gpu => "含其他应用占用",
+                PerfMetric.Gpu => _lastMetrics?.GpuName ?? "设备读数不可用",
                 PerfMetric.Cpu => $"{Environment.ProcessorCount} 个逻辑处理器",
                 PerfMetric.Memory => $"可用 {(100 - current):0}%",
                 _ => _lastSnapshot?.Npu?.OwnUtilizationPercent is { } own
                     ? $"本进程 {own:0}%"
                     : _lastSnapshot is { ActiveRequests: > 0 } busy
                         ? $"活动请求 {busy.ActiveRequests}"
-                        : "含其他应用占用",
+                    : "含其他应用占用",
             };
-
-        if (PerfMetric == PerfMetric.Npu && !_hasNpuUtilization)
-        {
-            PerfLabel = "NPU 状态";
-            PerfValue = _lastSnapshot is { ActiveRequests: > 0 }
-                ? "占用"
-                : _lastMetrics?.NpuPresent is true ? "可用" : "—";
-            PerfSub = _lastMetrics?.NpuName ?? "设备读数不可用";
-            HasPerfReadings = false;
-            PerfHistory.Clear();
-            PerfRevision++;
-            return;
-        }
 
         HasPerfReadings = samples.Count > 1;
         PerfHistory.Clear();
@@ -1010,10 +1223,37 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
         _deviceTimer.Stop();
+        _deviceTimer.Tick -= OnDeviceTimerTick;
+        _transcriptionActivityTimer?.Stop();
+        _transcriptionActivityTimer = null;
+        _downloadActivityTimer?.Stop();
+        _downloadActivityTimer = null;
+        _updateActivityTimer?.Stop();
+        _updateActivityTimer = null;
+
         _lifetime.Cancel();
-        _lifetime.Dispose();
-        await _serverHost.DisposeAsync().ConfigureAwait(false);
+
+        _serverHost.StateChanged -= OnServerStateChanged;
+        _serverHost.LogReceived -= OnServerLogReceived;
+        _downloads.ProgressChanged -= OnDownloadProgress;
+        Transcription.PropertyChanged -= OnTranscriptionPropertyChanged;
+        _notifications.Raised -= OnToastRaised;
+        Settings.PropertyChanged -= OnSettingsPropertyChanged;
+
+        try
+        {
+            await _serverHost.DisposeAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            _lifetime.Dispose();
+        }
     }
 }
 

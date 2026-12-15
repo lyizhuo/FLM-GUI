@@ -38,32 +38,43 @@ public enum DownloadState
 }
 
 /// <summary>
+/// How a download ended. Separates a user cancellation from a real failure so
+/// the view model can report them differently.
+/// </summary>
+public enum DownloadOutcome
+{
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+/// <summary>
 /// Starts and tracks model downloads.
 /// </summary>
 public interface IModelDownloadService
 {
-    /// <summary>Downloads in flight, keyed by tag.</summary>
+    /// <summary>
+    /// Snapshot of the downloads in flight, keyed by tag. Safe to read from any
+    /// thread; the returned dictionary is a copy.
+    /// </summary>
     IReadOnlyDictionary<string, DownloadProgress> Active { get; }
 
     event EventHandler<DownloadProgress>? ProgressChanged;
 
     /// <summary>
     /// Downloads a model. Progress arrives through <see cref="ProgressChanged"/>;
-    /// the task completes when the pull succeeds or fails.
+    /// the task completes when the pull succeeds, fails, or is cancelled.
+    /// Returns <see cref="DownloadOutcome.Failed"/> without starting a second
+    /// process when the same tag is already downloading.
     /// </summary>
-    Task<bool> DownloadAsync(
+    Task<DownloadOutcome> DownloadAsync(
         string tag,
         bool useModelScope = false,
         bool force = false,
         CancellationToken cancellationToken = default);
 
-    /// <summary>
-    /// Estimates what a pull would fetch, via <c>flm pull --dry-run</c>.
-    /// Returns the total size in bytes when the server could determine it.
-    /// </summary>
-    Task<long?> EstimateAsync(string tag, CancellationToken cancellationToken = default);
-
-    Task RemoveAsync(string tag, CancellationToken cancellationToken = default);
+    /// <summary>Removes an installed model. Returns false when flm rejected it.</summary>
+    Task<bool> RemoveAsync(string tag, CancellationToken cancellationToken = default);
 
     Task<bool> CheckAsync(string tag, CancellationToken cancellationToken = default);
 
@@ -78,24 +89,33 @@ public sealed partial class ModelDownloadService(
     IFlmCli cli,
     ILogger<ModelDownloadService> logger) : IModelDownloadService
 {
-    private readonly Dictionary<string, DownloadProgress> _active = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, CancellationTokenSource> _cancellations = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object _sync = new();
+    private readonly object _publishGate = new();
+    private readonly Dictionary<string, DownloadAttempt> _attempts = new(StringComparer.OrdinalIgnoreCase);
 
-    public IReadOnlyDictionary<string, DownloadProgress> Active => _active;
+    public IReadOnlyDictionary<string, DownloadProgress> Active
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _attempts.ToDictionary(
+                    pair => pair.Key,
+                    pair => pair.Value.Progress,
+                    StringComparer.OrdinalIgnoreCase);
+            }
+        }
+    }
 
     public event EventHandler<DownloadProgress>? ProgressChanged;
 
-    public async Task<bool> DownloadAsync(
+    public async Task<DownloadOutcome> DownloadAsync(
         string tag,
         bool useModelScope = false,
         bool force = false,
         CancellationToken cancellationToken = default)
     {
-        if (_active.ContainsKey(tag))
-        {
-            logger.LogDebug("{Tag} is already downloading", tag);
-            return false;
-        }
+        ArgumentException.ThrowIfNullOrWhiteSpace(tag);
 
         var args = new List<string> { "pull", tag };
         if (useModelScope)
@@ -109,64 +129,133 @@ public sealed partial class ModelDownloadService(
         }
 
         var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        _cancellations[tag] = cts;
-        Publish(new DownloadProgress { Tag = tag, State = DownloadState.Preparing });
+        var attempt = new DownloadAttempt(tag, cts);
 
+        // 原子占位：检查与登记在同一把锁里，防止同一 tag 双开 flm pull。
+        lock (_sync)
+        {
+            if (!_attempts.TryAdd(tag, attempt))
+            {
+                logger.LogDebug("{Tag} is already downloading", tag);
+                cts.Dispose();
+                return DownloadOutcome.Failed;
+            }
+        }
+
+        Publish(attempt, new DownloadProgress { Tag = tag, State = DownloadState.Preparing });
+
+        IFlmProcess? process = null;
         try
         {
-            var process = cli.Start(args);
-            var completed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var started = cli.Start(args);
+            process = started;
+            started.Output += (_, line) => HandleLine(attempt, line);
 
-            process.Output += (_, line) => HandleLine(tag, line);
-            process.Exited += (_, code) =>
+            using var registration = cts.Token.Register(() =>
             {
-                var state = cts.IsCancellationRequested
-                    ? DownloadState.Cancelled
-                    : code == 0 ? DownloadState.Completed : DownloadState.Failed;
+                // 取消 token 只负责温和停止子进程；终态由下面的等待流程统一发布。
+                _ = StopForCancellationAsync(started);
+            });
 
-                Publish(new DownloadProgress
+            // WaitForExitAsync 会等输出排空后才完成，因此终态发布时所有进度
+            // 回调都已结束，之后也不可能再有 ProgressChanged。
+            var exitCode = await started.WaitForExitAsync().ConfigureAwait(false);
+
+            if (cts.IsCancellationRequested)
+            {
+                Publish(
+                    attempt,
+                    new DownloadProgress
+                    {
+                        Tag = tag,
+                        State = DownloadState.Cancelled,
+                        Message = "已取消",
+                    },
+                    terminal: true);
+                return DownloadOutcome.Cancelled;
+            }
+
+            if (exitCode == 0)
+            {
+                Publish(
+                    attempt,
+                    new DownloadProgress
+                    {
+                        Tag = tag,
+                        State = DownloadState.Completed,
+                        Percent = 100,
+                        Message = "下载完成",
+                    },
+                    terminal: true);
+                return DownloadOutcome.Completed;
+            }
+
+            Publish(
+                attempt,
+                new DownloadProgress
                 {
                     Tag = tag,
-                    State = state,
-                    Percent = code == 0 ? 100 : null,
-                    Message = code == 0 ? "下载完成" : $"下载失败（代码 {code}）",
-                });
-
-                completed.TrySetResult(code == 0);
-            };
-
-            await using (process.ConfigureAwait(false))
-            using (cts.Token.Register(() =>
-                   {
-                       // Cancelling the token kills the child; the exit handler
-                       // still publishes the terminal state.
-                       _ = process.StopAsync();
-                   }))
-            {
-                var success = await completed.Task.ConfigureAwait(false);
-                return success && !cts.IsCancellationRequested;
-            }
+                    State = DownloadState.Failed,
+                    Message = $"下载失败（代码 {exitCode}）",
+                },
+                terminal: true);
+            return DownloadOutcome.Failed;
         }
         catch (Exception ex)
         {
+            var cancelled = cts.IsCancellationRequested;
             logger.LogError(ex, "Pull failed for {Tag}", tag);
-            Publish(new DownloadProgress
-            {
-                Tag = tag,
-                State = DownloadState.Failed,
-                Message = ex.Message,
-            });
-            return false;
+            Publish(
+                attempt,
+                new DownloadProgress
+                {
+                    Tag = tag,
+                    State = cancelled ? DownloadState.Cancelled : DownloadState.Failed,
+                    Message = cancelled ? "已取消" : ex.Message,
+                },
+                terminal: true);
+            return cancelled ? DownloadOutcome.Cancelled : DownloadOutcome.Failed;
         }
         finally
         {
-            _cancellations.Remove(tag);
-            _active.Remove(tag);
+            if (process is not null)
+            {
+                try
+                {
+                    await process.DisposeAsync().ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    logger.LogWarning(ex, "Error while disposing pull process for {Tag}", tag);
+                }
+            }
+
+            // 只清自己这次占用的条目，绝不能删掉同 tag 的新一轮下载。
+            lock (_sync)
+            {
+                if (_attempts.TryGetValue(tag, out var current) && ReferenceEquals(current, attempt))
+                {
+                    _attempts.Remove(tag);
+                }
+            }
+
             cts.Dispose();
         }
     }
 
-    private void HandleLine(string tag, FlmOutputLine line)
+    private async Task StopForCancellationAsync(IFlmProcess process)
+    {
+        try
+        {
+            await process.StopAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Error while stopping pull process {Id}", process.Id);
+        }
+    }
+
+    private void HandleLine(DownloadAttempt attempt, FlmOutputLine line)
     {
         var text = line.Text;
 
@@ -177,15 +266,13 @@ public sealed partial class ModelDownloadService(
             var mbDone = double.TryParse(match.Groups["done"].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var d) ? d : 0;
             var mbTotal = double.TryParse(match.Groups["total"].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var t) ? t : 0;
 
-            var current = _active.TryGetValue(tag, out var existing) ? existing : null;
-            Publish(new DownloadProgress
+            Publish(attempt, new DownloadProgress
             {
-                Tag = tag,
+                Tag = attempt.Tag,
                 Percent = Math.Clamp(pct, 0, 100),
                 BytesDownloaded = (long)(mbDone * 1024 * 1024),
                 BytesTotal = (long)(mbTotal * 1024 * 1024),
                 State = DownloadState.Downloading,
-                CurrentFile = current?.CurrentFile,
             });
             return;
         }
@@ -193,9 +280,9 @@ public sealed partial class ModelDownloadService(
         if (text.Contains("Hash", StringComparison.OrdinalIgnoreCase) ||
             text.Contains("Checking", StringComparison.OrdinalIgnoreCase))
         {
-            Publish(new DownloadProgress
+            Publish(attempt, new DownloadProgress
             {
-                Tag = tag,
+                Tag = attempt.Tag,
                 State = DownloadState.Verifying,
                 Message = "校验哈希…",
             });
@@ -204,64 +291,122 @@ public sealed partial class ModelDownloadService(
 
         if (text.Contains("Downloading", StringComparison.OrdinalIgnoreCase))
         {
-            Publish(new DownloadProgress
+            Publish(attempt, new DownloadProgress
             {
-                Tag = tag,
+                Tag = attempt.Tag,
                 State = DownloadState.Downloading,
                 Message = text,
             });
         }
     }
 
-    private void Publish(DownloadProgress progress)
+    /// <summary>
+    /// Publishes a progress update in order. All state checks, the terminal flag
+    /// and the event invocation are serialized so a late output line can never
+    /// be published after (or write into <c>_attempts</c> after) the terminal
+    /// state.
+    /// </summary>
+    private bool Publish(DownloadAttempt attempt, DownloadProgress progress, bool terminal = false)
     {
-        _active[progress.Tag] = progress;
-        ProgressChanged?.Invoke(this, progress);
+        lock (_publishGate)
+        {
+            lock (_sync)
+            {
+                if (attempt.Terminal)
+                {
+                    return false;
+                }
+
+                if (!_attempts.TryGetValue(attempt.Tag, out var current) || !ReferenceEquals(current, attempt))
+                {
+                    return false;
+                }
+
+                if (terminal)
+                {
+                    attempt.Terminal = true;
+                }
+
+                attempt.Progress = progress;
+            }
+
+            try
+            {
+                ProgressChanged?.Invoke(this, progress);
+            }
+            catch (Exception ex)
+            {
+                // 订阅者抛异常不能让终态/清理流程中断。
+                logger.LogError(ex, "Download progress handler failed for {Tag}", attempt.Tag);
+            }
+
+            return true;
+        }
     }
 
-    public async Task<long?> EstimateAsync(string tag, CancellationToken cancellationToken = default)
+    public async Task<bool> RemoveAsync(string tag, CancellationToken cancellationToken = default)
     {
-        var result = await cli.RunAsync(["pull", tag, "--dry-run"], TimeSpan.FromMinutes(10), cancellationToken)
+        var result = await cli.RunAsync(["remove", tag], TimeSpan.FromMinutes(2), cancellationToken)
             .ConfigureAwait(false);
 
         if (!result.Succeeded)
         {
-            return null;
+            logger.LogWarning(
+                "flm remove {Tag} failed with {Code}: {Error}",
+                tag,
+                result.ExitCode,
+                result.StandardError);
         }
 
-        // The preview prints "Total: 3.2 GiB (3435973836 bytes)" style output.
-        var match = TotalBytesPattern().Match(result.StandardOutput);
-        if (match.Success &&
-            long.TryParse(match.Groups["bytes"].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var bytes))
-        {
-            return bytes;
-        }
-
-        return null;
-    }
-
-    public async Task RemoveAsync(string tag, CancellationToken cancellationToken = default)
-    {
-        await cli.RunAsync(["remove", tag], TimeSpan.FromMinutes(2), cancellationToken).ConfigureAwait(false);
+        return result.Succeeded;
     }
 
     public async Task<bool> CheckAsync(string tag, CancellationToken cancellationToken = default)
     {
-        var result = await cli.RunAsync(["check", tag], TimeSpan.FromMinutes(30), cancellationToken).ConfigureAwait(false);
+        var result = await cli.RunAsync(["check", tag], TimeSpan.FromMinutes(30), cancellationToken)
+            .ConfigureAwait(false);
         return result.Succeeded;
     }
 
     public void Cancel(string tag)
     {
-        if (_cancellations.TryGetValue(tag, out var cts))
+        CancellationTokenSource? cts;
+        lock (_sync)
+        {
+            cts = _attempts.TryGetValue(tag, out var attempt) ? attempt.Cancellation : null;
+        }
+
+        if (cts is null)
+        {
+            return;
+        }
+
+        try
         {
             cts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // 下载刚好结束并释放了 CTS，属于正常竞态。
         }
     }
 
     [GeneratedRegex(@"Downloading:\s*(?<pct>[\d.]+)%\s*\((?<done>[\d.]+)MB\s*/\s*(?<total>[\d.]+)MB\)")]
     private static partial Regex ProgressPattern();
 
-    [GeneratedRegex(@"(?<bytes>\d+)\s*bytes", RegexOptions.IgnoreCase)]
-    private static partial Regex TotalBytesPattern();
+    private sealed class DownloadAttempt(string tag, CancellationTokenSource cancellation)
+    {
+        public string Tag { get; } = tag;
+
+        public CancellationTokenSource Cancellation { get; } = cancellation;
+
+        public DownloadProgress Progress { get; set; } = new()
+        {
+            Tag = tag,
+            State = DownloadState.Preparing,
+        };
+
+        /// <summary>Set once the terminal progress has been published; guarded by the service lock.</summary>
+        public bool Terminal { get; set; }
+    }
 }

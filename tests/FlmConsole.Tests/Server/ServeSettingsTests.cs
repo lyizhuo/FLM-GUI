@@ -101,7 +101,7 @@ public class ServeSettingsTests
     }
 
     [Fact]
-    public void ToArguments_AutoModelsWithoutAutoModel_StillEmitsBoth()
+    public void ToArguments_AutoModelsWithoutAutoModel_IsDropped()
     {
         // The server rejects --auto-models alone; the GUI never builds that
         // combination because AutoModels is nested under AutoModel.
@@ -110,6 +110,35 @@ public class ServeSettingsTests
         var args = settings.ToArguments();
 
         Assert.DoesNotContain("--auto-models", args);
+    }
+
+    [Theory]
+    [InlineData("*", "127.0.0.1")]
+    [InlineData("0.0.0.0", "127.0.0.1")]
+    [InlineData("127.0.0.1", "127.0.0.1")]
+    [InlineData("::", "::1")]
+    [InlineData("[::]", "::1")]
+    [InlineData("::1", "::1")]
+    [InlineData("[::1]", "::1")]
+    [InlineData("localhost", "localhost")]
+    public void ToServerOptions_MapsWildcardBindHostsToConnectableAddress(string host, string expected)
+    {
+        var settings = new ServeSettings { Host = host, Port = 52626 };
+
+        var options = settings.ToServerOptions();
+
+        Assert.Equal(expected, options.Host);
+        Assert.Equal(52626, options.Port);
+        Assert.EndsWith(":52626/", options.BaseUri.AbsoluteUri);
+    }
+
+    [Fact]
+    public void ToServerOptions_KeepsRawBindHostForCliArguments()
+    {
+        var settings = new ServeSettings { Host = "*" };
+
+        AssertArgumentsContain(settings.ToArguments(), "--host", "*");
+        Assert.Equal("127.0.0.1", settings.ToServerOptions().Host);
     }
 
     private static void AssertArgumentsContain(IReadOnlyList<string> args, string flag, string value)
@@ -146,12 +175,13 @@ public class UpdateInstallTests
     public void ElevatedInstaller_UsesRunAsForThePerMachineMsi()
     {
         // The FLM MSI is per-machine. Without the runas verb msiexec runs at
-        // medium integrity and silently fails with 1603/1730.
+        // medium integrity and silently fails with 1603/1730. Use the full
+        // System32 path so a planted msiexec.exe cannot be resolved via PATH.
         var psi = MsiInstallerLauncher.CreateStartInfo(@"C:\Temp\flm-1.0.15.msi");
 
         Assert.True(psi.UseShellExecute);
         Assert.Equal("runas", psi.Verb);
-        Assert.Equal("msiexec.exe", psi.FileName);
+        Assert.Equal(Path.Combine(Environment.SystemDirectory, "msiexec.exe"), psi.FileName);
         Assert.Equal(["/i", @"C:\Temp\flm-1.0.15.msi", "/qn", "/norestart"], psi.ArgumentList);
     }
 
@@ -192,6 +222,36 @@ public class UpdateInstallTests
         Assert.Contains("管理员", result.Message);
         Assert.DoesNotContain("1603", result.Message);
         Assert.True(fake.Called);
+    }
+
+    [Fact]
+    public async Task InstallAsync_ReportsDownloadAndIndeterminateInstallPhases()
+    {
+        using var handler = new StubMsiHandler();
+        var fake = new FakeLauncher(0);
+        var service = new UpdateService(
+            new NoCli(), new HttpClient(handler), NullLogger<UpdateService>.Instance, fake);
+        var stages = new List<UpdateInstallStage>();
+        var progress = new SynchronousProgress<UpdateInstallProgress>(
+            update => stages.Add(update.Stage));
+
+        var result = await service.InstallAsync(new FlmRelease
+        {
+            Version = "1.0.15",
+            WindowsInstallerUrl = "https://example.invalid/flm-setup.msi",
+            WindowsInstallerBytes = 3,
+        }, progress);
+
+        Assert.True(result.Success);
+        Assert.Equal(
+            [UpdateInstallStage.Preparing, UpdateInstallStage.Downloading,
+             UpdateInstallStage.Installing],
+            stages.Distinct());
+    }
+
+    private sealed class SynchronousProgress<T>(Action<T> report) : IProgress<T>
+    {
+        public void Report(T value) => report(value);
     }
 
     private sealed class FakeLauncher : IInstallerLauncher

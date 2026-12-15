@@ -30,14 +30,30 @@ public static class WindowSizing
     /// </summary>
     public static Size Resolve(Size workArea, Size? saved)
     {
-        if (workArea.Width <= 0 || workArea.Height <= 0)
+        var hasWorkArea = double.IsFinite(workArea.Width) && double.IsFinite(workArea.Height)
+                          && workArea.Width > 0 && workArea.Height > 0;
+        if (!hasWorkArea)
         {
-            return saved is { Width: > 0, Height: > 0 } ? saved.Value : DefaultSize;
+            return saved is { } fallback && IsUsableSavedSize(fallback, DefaultMinSize)
+                ? fallback
+                : DefaultSize;
         }
 
-        // Restore the user's size only when it is still usable. A window saved
-        // on a larger monitor must not open half off-screen on this one.
-        if (saved is { Width: > 0, Height: > 0 } restored
+        // On a screen smaller than the design minimum, the effective minimum
+        // shrinks with the work area so the window can still fit.
+        var minimum = new Size(
+            Math.Min(DefaultMinSize.Width, workArea.Width),
+            Math.Min(DefaultMinSize.Height, workArea.Height));
+
+        // Restore the user's size only when it is still usable: a saved size
+        // larger than this monitor would open half off-screen, and a tiny or
+        // corrupt value (e.g. 200x150 in settings.json) is ignored so the
+        // window never opens below the design minimum and shrinks its own
+        // MinWidth/MinHeight to match.
+        if (saved is { } restored
+            && IsUsableSavedSize(restored, minimum)
+            && restored.Width >= minimum.Width
+            && restored.Height >= minimum.Height
             && restored.Width <= workArea.Width
             && restored.Height <= workArea.Height)
         {
@@ -61,6 +77,11 @@ public static class WindowSizing
 
         return new Size(width, height);
     }
+
+    private static bool IsUsableSavedSize(Size size, Size minimum) =>
+        double.IsFinite(size.Width) && double.IsFinite(size.Height)
+        && size.Width > 0 && size.Height > 0
+        && size.Width >= minimum.Width && size.Height >= minimum.Height;
 
     /// <summary>
     /// Applies the resolved size and lowers the minimum only if the display
@@ -88,8 +109,15 @@ public static class WindowSizing
 
         // On a very small display the resolved size may be below the design
         // minimum; never let WPF grow it back past the work area.
-        window.MinWidth = Math.Min(window.MinWidth, size.Width);
-        window.MinHeight = Math.Min(window.MinHeight, size.Height);
+        if (double.IsFinite(size.Width) && size.Width > 0)
+        {
+            window.MinWidth = Math.Min(window.MinWidth, size.Width);
+        }
+
+        if (double.IsFinite(size.Height) && size.Height > 0)
+        {
+            window.MinHeight = Math.Min(window.MinHeight, size.Height);
+        }
 
         window.Width = Math.Max(size.Width, window.MinWidth);
         window.Height = Math.Max(size.Height, window.MinHeight);

@@ -3,7 +3,6 @@ using System.Windows;
 using System.Windows.Data;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
-using FlmConsole.App.Services;
 using FlmConsole.Core.Models;
 
 namespace FlmConsole.App.Converters;
@@ -66,29 +65,6 @@ public sealed class StringNotEmptyToVisibilityConverter : IValueConverter
         Binding.DoNothing;
 }
 
-/// <summary>
-/// Maps a model kind to the tinted badge background used on model cards.
-/// </summary>
-public sealed class KindToBadgeBrushConverter : IValueConverter
-{
-    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
-    {
-        var key = value switch
-        {
-            FlmModelKind.Llm => "BlueBgBrush",
-            FlmModelKind.Vlm => "PurpleBgBrush",
-            FlmModelKind.Asr => "AmberBgBrush",
-            FlmModelKind.Embedding => "GreenBgBrush",
-            _ => "AccentTintBrush",
-        };
-
-        return Application.Current.TryFindResource(key) as Brush ?? Brushes.Transparent;
-    }
-
-    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-        Binding.DoNothing;
-}
-
 public sealed class KindToBadgeTextConverter : IValueConverter
 {
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) => value switch
@@ -100,51 +76,6 @@ public sealed class KindToBadgeTextConverter : IValueConverter
         FlmModelKind.Decision => "D3",
         _ => "—",
     };
-
-    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-        Binding.DoNothing;
-}
-
-/// <summary>
-/// Turns a 0–100 percentage into a pixel width, given the track width as the
-/// converter parameter.
-/// </summary>
-public sealed class PercentToWidthConverter : IValueConverter
-{
-    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
-    {
-        var percent = value switch
-        {
-            double d => d,
-            int i => i,
-            _ => 0d,
-        };
-
-        var width = parameter is string text && double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var w)
-            ? w
-            : 100d;
-
-        return Math.Clamp(percent, 0, 100) / 100d * width;
-    }
-
-    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-        Binding.DoNothing;
-}
-
-public sealed class ToastKindToBrushConverter : IValueConverter
-{
-    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
-    {
-        var key = value switch
-        {
-            ToastKind.Success => "GreenBrush",
-            ToastKind.Warning => "AmberBrush",
-            ToastKind.Error => "RedBrush",
-            _ => "BlueBrush",
-        };
-
-        return Application.Current.TryFindResource(key) as Brush ?? Brushes.Gray;
-    }
 
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         Binding.DoNothing;
@@ -163,7 +94,11 @@ public sealed class RatioToWidthConverter : IMultiValueConverter
             return 0d;
         }
 
-        return Math.Clamp(ratio, 0, 1) * trackWidth;
+        // The installed-model bar passes a 0–1 ratio; live load cards pass
+        // percentages (0–100). Demand the unit explicitly so a real 1% load
+        // cannot be mistaken for a full bar.
+        var fraction = parameter is "percent" ? ratio / 100 : ratio;
+        return Math.Clamp(fraction, 0, 1) * trackWidth;
     }
 
     public object[] ConvertBack(object value, Type[] targetTypes, object? parameter, CultureInfo culture) =>

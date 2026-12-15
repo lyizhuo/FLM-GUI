@@ -42,7 +42,7 @@
                             </Ellipse>
 
                             <StackPanel Grid.Column="1" Margin="9,0,0,0" VerticalAlignment="Center">
-                                <TextBlock FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextStrongBrush}">
+                                <TextBlock FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource TextStrongBrush}">
                                     <TextBlock.Style>
                                         <Style TargetType="TextBlock">
                                             <Setter Property="Text" Value="服务未运行" />
@@ -52,6 +52,9 @@
                                                 </DataTrigger>
                                                 <DataTrigger Binding="{Binding IsStartingService}" Value="True">
                                                     <Setter Property="Text" Value="正在启动…" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding IsStoppingService}" Value="True">
+                                                    <Setter Property="Text" Value="正在停止…" />
                                                 </DataTrigger>
                                             </Style.Triggers>
                                         </Style>
@@ -63,6 +66,7 @@
                             <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                                 <Button Style="{StaticResource PrimaryButton}"
                                         Command="{Binding StartServiceCommand}"
+                                        IsEnabled="{Binding CanStartService}"
                                         Margin="0,0,6,0"
                                         Visibility="{Binding IsServerUp, Converter={StaticResource InverseBoolToVisibility}}">
                                     <StackPanel Orientation="Horizontal">
@@ -75,11 +79,21 @@
                                         Content="停止"
                                         Command="{Binding StopServiceCommand}"
                                         Margin="0,0,6,0"
-                                        Visibility="{Binding IsServerUp, Converter={StaticResource BoolToVisibility}}" />
+                                        Visibility="{Binding CanStopService, Converter={StaticResource BoolToVisibility}}" />
 
                                 <Button Style="{StaticResource GhostButton}"
                                         Content="详细配置"
                                         Command="{Binding OpenServerPageCommand}" />
+
+                                <Button Style="{StaticResource SmallIconButton}"
+                                        Command="{Binding RefreshCommand}"
+                                        ToolTip="刷新"
+                                        Margin="6,0,0,0">
+                                    <TextBlock Text="&#xE72C;"
+                                               FontFamily="Segoe MDL2 Assets"
+                                               FontSize="12"
+                                               Foreground="{DynamicResource TextMutedBrush}" />
+                                </Button>
                             </StackPanel>
                         </Grid>
                     </Border>
@@ -103,10 +117,10 @@
                                         <ComboBox.ItemTemplate>
                                             <DataTemplate>
                                                 <StackPanel Orientation="Horizontal">
-                                                    <TextBlock Text="{Binding Tag}" FontFamily="{StaticResource MonoFont}" FontSize="11.5" />
+                                                    <TextBlock Text="{Binding Tag}" FontFamily="{StaticResource MonoFont}" FontSize="12.5" />
                                                     <TextBlock Text="{Binding Parameters}"
                                                                Margin="6,0,0,0"
-                                                               FontSize="10.5"
+                                                               FontSize="12"
                                                                Foreground="{DynamicResource TextFaintBrush}"
                                                                Visibility="{Binding Model, Converter={StaticResource NullToVisibility}}" />
                                                 </StackPanel>
@@ -122,20 +136,21 @@
             </Border>
 
             <!-- ============================================ stat cards -->
-            <UniformGrid Grid.Row="1" Columns="4" Margin="0,0,0,16">
+            <controls:ResponsiveGrid Grid.Row="1" MinItemWidth="220" Gap="10"
+                                     Margin="0,0,0,16">
                 <!-- installed -->
-                <Border Style="{StaticResource Card}" Margin="0,0,10,0" Padding="15,14">
+                <Border Style="{StaticResource Card}" Padding="15,14">
                     <StackPanel>
                         <TextBlock Text="本机已装模型" Style="{StaticResource FaintText}" />
                         <StackPanel Orientation="Horizontal" Margin="0,5,0,0">
                             <TextBlock Text="{Binding InstalledCount}" Style="{StaticResource StatValueText}" />
                             <TextBlock Text="{Binding CatalogCount, StringFormat={}/ {0}}"
-                                       FontSize="12"
+                                       FontSize="13"
                                        VerticalAlignment="Bottom"
                                        Margin="4,0,0,4"
                                        Foreground="{DynamicResource TextSoftBrush}" />
                         </StackPanel>
-                        <Border Height="4" CornerRadius="2" Background="{DynamicResource BorderSoftBrush}" Margin="0,8,0,0">
+                        <Border x:Name="InstalledTrack" Height="4" CornerRadius="2" Background="{DynamicResource BorderSoftBrush}" Margin="0,8,0,0">
                             <Border HorizontalAlignment="Left"
                                     CornerRadius="2"
                                     Background="{DynamicResource GreenBrush}">
@@ -147,12 +162,12 @@
                                 </Border.Width>
                             </Border>
                         </Border>
-                        <TextBlock x:Name="InstalledTrack" Text="{Binding InstalledFootprint}" Style="{StaticResource FaintText}" Margin="0,7,0,0" />
+                        <TextBlock Text="{Binding InstalledFootprint}" Style="{StaticResource FaintText}" Margin="0,7,0,0" />
                     </StackPanel>
                 </Border>
 
                 <!-- server -->
-                <Border Style="{StaticResource Card}" Margin="0,0,10,0" Padding="15,14">
+                <Border Style="{StaticResource Card}" Padding="15,14">
                     <StackPanel>
                         <TextBlock Text="当前服务模式" Style="{StaticResource FaintText}" />
                         <TextBlock Text="{Binding ServerHeadline}"
@@ -163,43 +178,19 @@
                                     Background="{DynamicResource GreenBgBrush}"
                                     BorderBrush="{DynamicResource GreenBorderBrush}"
                                     Visibility="{Binding ServerHealthy, Converter={StaticResource BoolToVisibility}}">
-                                <TextBlock Text="健康" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource GreenBrush}" />
+                                <TextBlock Text="健康" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource GreenBrush}" />
                             </Border>
                             <Border Style="{StaticResource PillBorder}"
                                     Background="{DynamicResource BgSubtleBrush}"
                                     BorderBrush="{DynamicResource BorderBrush}"
-                                    Margin="6,0,0,0">
+                                    Margin="6,0,0,0"
+                                    Visibility="{Binding HasServerEndpoint, Converter={StaticResource BoolToVisibility}}">
                                 <TextBlock Text="{Binding ServerEndpoint}"
                                            FontFamily="{StaticResource MonoFont}"
-                                           FontSize="10"
+                                           FontSize="11.5"
                                            Foreground="{DynamicResource TextMutedBrush}" />
                             </Border>
                         </StackPanel>
-                        <TextBlock Text="{Binding ServerStatusText}" Style="{StaticResource FaintText}" Margin="0,7,0,0" />
-                    </StackPanel>
-                </Border>
-
-                <!-- npu -->
-                <Border Style="{StaticResource Card}" Margin="0,0,10,0" Padding="15,14">
-                    <StackPanel>
-                        <TextBlock Text="{Binding NpuLabel}" Style="{StaticResource FaintText}" />
-                        <TextBlock Text="{Binding NpuPercentText}" Style="{StaticResource StatValueText}" Margin="0,5,0,0" />
-                        <Border Height="4" CornerRadius="2" Background="{DynamicResource BorderSoftBrush}" Margin="0,8,0,0"
-                                Visibility="{Binding HasNpuUtilization, Converter={StaticResource BoolToVisibility}}">
-                            <Border HorizontalAlignment="Left" CornerRadius="2" Background="{DynamicResource BlueBrush}">
-                                <Border.Width>
-                                    <MultiBinding Converter="{StaticResource RatioToWidth}">
-                                        <Binding Path="NpuPercent" />
-                                        <Binding Path="ActualWidth" ElementName="NpuTrack" />
-                                    </MultiBinding>
-                                </Border.Width>
-                            </Border>
-                        </Border>
-                        <TextBlock x:Name="NpuTrack"
-                                   Text="{Binding NpuFootprint}"
-                                   Style="{StaticResource FaintText}"
-                                   TextTrimming="CharacterEllipsis"
-                                   Margin="0,7,0,0" />
                     </StackPanel>
                 </Border>
 
@@ -214,7 +205,7 @@
                                 Background="{DynamicResource AmberBgBrush}"
                                 BorderBrush="{DynamicResource AmberBorderBrush}"
                                 Visibility="{Binding HasUpdate, Converter={StaticResource BoolToVisibility}}">
-                            <TextBlock FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource AmberBrush}">
+                            <TextBlock FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource AmberBrush}">
                                 <Run Text="有新版" />
                                 <Run Text="{Binding UpdateAvailableVersion, Mode=OneWay}" />
                             </TextBlock>
@@ -225,48 +216,71 @@
                                    Margin="0,7,0,0" />
                     </StackPanel>
                 </Border>
-            </UniformGrid>
+            </controls:ResponsiveGrid>
 
             <!-- ============================================ system load -->
-            <UniformGrid Grid.Row="2" Columns="3" Margin="0,0,0,16">
+            <controls:ResponsiveGrid Grid.Row="2" MinItemWidth="220" Gap="10"
+                                     Margin="0,0,0,16">
                 <!-- cpu -->
-                <Border Style="{StaticResource Card}" Margin="0,0,10,0" Padding="15,14">
+                <Border Style="{StaticResource Card}" Padding="15,14">
                     <StackPanel>
                         <TextBlock Text="CPU 负载" Style="{StaticResource FaintText}" />
                         <TextBlock Text="{Binding CpuPercentText}" Style="{StaticResource StatValueText}" Margin="0,5,0,0" />
-                        <Border Height="4" CornerRadius="2" Background="{DynamicResource BorderSoftBrush}" Margin="0,8,0,0"
+                        <Border x:Name="CpuTrack" Height="4" CornerRadius="2" Background="{DynamicResource BorderSoftBrush}" Margin="0,8,0,0"
                                 Visibility="{Binding HasCpuUtilization, Converter={StaticResource BoolToVisibility}}">
                             <Border HorizontalAlignment="Left" CornerRadius="2" Background="{DynamicResource PurpleBrush}">
                                 <Border.Width>
-                                    <MultiBinding Converter="{StaticResource RatioToWidth}">
+                                    <MultiBinding Converter="{StaticResource RatioToWidth}" ConverterParameter="percent">
                                         <Binding Path="CpuPercent" />
                                         <Binding Path="ActualWidth" ElementName="CpuTrack" />
                                     </MultiBinding>
                                 </Border.Width>
                             </Border>
                         </Border>
-                        <TextBlock x:Name="CpuTrack" Text="{Binding CpuFootprint}" Style="{StaticResource FaintText}" Margin="0,7,0,0" />
+                        <TextBlock Text="{Binding CpuFootprint}" Style="{StaticResource FaintText}" Margin="0,7,0,0" />
                     </StackPanel>
                 </Border>
 
                 <!-- igpu -->
-                <Border Style="{StaticResource Card}" Margin="0,0,10,0" Padding="15,14">
+                <Border Style="{StaticResource Card}" Padding="15,14">
                     <StackPanel>
                         <TextBlock Text="iGPU 负载" Style="{StaticResource FaintText}" />
                         <TextBlock Text="{Binding GpuPercentText}" Style="{StaticResource StatValueText}" Margin="0,5,0,0" />
-                        <Border Height="4" CornerRadius="2" Background="{DynamicResource BorderSoftBrush}" Margin="0,8,0,0"
+                        <Border x:Name="GpuTrack" Height="4" CornerRadius="2" Background="{DynamicResource BorderSoftBrush}" Margin="0,8,0,0"
                                 Visibility="{Binding HasGpuUtilization, Converter={StaticResource BoolToVisibility}}">
                             <Border HorizontalAlignment="Left" CornerRadius="2" Background="{DynamicResource AmberBrush}">
                                 <Border.Width>
-                                    <MultiBinding Converter="{StaticResource RatioToWidth}">
+                                    <MultiBinding Converter="{StaticResource RatioToWidth}" ConverterParameter="percent">
                                         <Binding Path="GpuPercent" />
                                         <Binding Path="ActualWidth" ElementName="GpuTrack" />
                                     </MultiBinding>
                                 </Border.Width>
                             </Border>
                         </Border>
-                        <TextBlock x:Name="GpuTrack"
-                                   Text="{Binding GpuFootprint}"
+                        <TextBlock Text="{Binding GpuFootprint}"
+                                   Style="{StaticResource FaintText}"
+                                   TextTrimming="CharacterEllipsis"
+                                   Margin="0,7,0,0" />
+                    </StackPanel>
+                </Border>
+
+                <!-- npu -->
+                <Border Style="{StaticResource Card}" Padding="15,14">
+                    <StackPanel>
+                        <TextBlock Text="{Binding NpuLabel}" Style="{StaticResource FaintText}" />
+                        <TextBlock Text="{Binding NpuPercentText}" Style="{StaticResource StatValueText}" Margin="0,5,0,0" />
+                        <Border x:Name="NpuBottomTrack" Height="4" CornerRadius="2" Background="{DynamicResource BorderSoftBrush}" Margin="0,8,0,0"
+                                Visibility="{Binding HasNpuUtilization, Converter={StaticResource BoolToVisibility}}">
+                            <Border HorizontalAlignment="Left" CornerRadius="2" Background="{DynamicResource BlueBrush}">
+                                <Border.Width>
+                                    <MultiBinding Converter="{StaticResource RatioToWidth}" ConverterParameter="percent">
+                                        <Binding Path="NpuPercent" />
+                                        <Binding Path="ActualWidth" ElementName="NpuBottomTrack" />
+                                    </MultiBinding>
+                                </Border.Width>
+                            </Border>
+                        </Border>
+                        <TextBlock Text="{Binding NpuFootprint}"
                                    Style="{StaticResource FaintText}"
                                    TextTrimming="CharacterEllipsis"
                                    Margin="0,7,0,0" />
@@ -278,31 +292,27 @@
                     <StackPanel>
                         <TextBlock Text="内存占用" Style="{StaticResource FaintText}" />
                         <TextBlock Text="{Binding MemoryPercentText}" Style="{StaticResource StatValueText}" Margin="0,5,0,0" />
-                        <Border Height="4" CornerRadius="2" Background="{DynamicResource BorderSoftBrush}" Margin="0,8,0,0"
+                        <Border x:Name="MemTrack" Height="4" CornerRadius="2" Background="{DynamicResource BorderSoftBrush}" Margin="0,8,0,0"
                                 Visibility="{Binding HasMemoryUtilization, Converter={StaticResource BoolToVisibility}}">
                             <Border HorizontalAlignment="Left" CornerRadius="2" Background="{DynamicResource GreenBrush}">
                                 <Border.Width>
-                                    <MultiBinding Converter="{StaticResource RatioToWidth}">
+                                    <MultiBinding Converter="{StaticResource RatioToWidth}" ConverterParameter="percent">
                                         <Binding Path="MemoryPercent" />
                                         <Binding Path="ActualWidth" ElementName="MemTrack" />
                                     </MultiBinding>
                                 </Border.Width>
                             </Border>
                         </Border>
-                        <TextBlock x:Name="MemTrack" Text="{Binding MemoryFootprint}" Style="{StaticResource FaintText}" Margin="0,7,0,0" />
+                        <TextBlock Text="{Binding MemoryFootprint}" Style="{StaticResource FaintText}" Margin="0,7,0,0" />
                     </StackPanel>
                 </Border>
-            </UniformGrid>
+            </controls:ResponsiveGrid>
 
             <!-- ============================================ content -->
-            <Grid Grid.Row="3">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="330" />
-                </Grid.ColumnDefinitions>
-
+            <controls:ResponsiveColumns Grid.Row="3" Breakpoint="820" Gap="14"
+                                        FirstWeight="2" SecondWeight="1">
                 <!-- activity -->
-                <StackPanel Grid.Column="0" Margin="0,0,12,0">
+                <StackPanel>
                     <Border Style="{StaticResource Card}">
                         <StackPanel>
                             <Border Padding="16,14" BorderBrush="{DynamicResource BorderSoftBrush}" BorderThickness="0,0,0,1">
@@ -327,7 +337,7 @@
                                     <TextBlock Text="暂无活动。启动服务、转写或下载模型后会显示在这里。"
                                                Margin="12,10"
                                                FontFamily="{StaticResource MonoFont}"
-                                               FontSize="11.5"
+                                               FontSize="12.5"
                                                Foreground="{DynamicResource LogDimBrush}"
                                                TextWrapping="Wrap"
                                                Visibility="{Binding RecentActivity.Count, Converter={StaticResource ZeroToVisibility}}" />
@@ -338,7 +348,7 @@
                                                 <DataTemplate>
                                                     <TextBlock Text="{Binding}"
                                                                FontFamily="{StaticResource MonoFont}"
-                                                               FontSize="11.5"
+                                                               FontSize="12.5"
                                                                Foreground="{DynamicResource LogTextBrush}"
                                                                TextWrapping="Wrap"
                                                                Margin="0,0,0,3" />
@@ -353,7 +363,7 @@
                 </StackPanel>
 
                 <!-- environment -->
-                <Border Grid.Column="1" Style="{StaticResource Card}" VerticalAlignment="Top">
+                <Border Style="{StaticResource Card}" VerticalAlignment="Top">
                     <StackPanel>
                         <Border Padding="16,14" BorderBrush="{DynamicResource BorderSoftBrush}" BorderThickness="0,0,0,1">
                             <TextBlock Text="环境" Style="{StaticResource H2Text}" />
@@ -365,7 +375,7 @@
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Grid.Column="0" Text="平台" Style="{StaticResource MutedText}" />
-                                <TextBlock Grid.Column="1" Text="{Binding PlatformSummary}" Style="{StaticResource BodyText}" FontSize="12" TextWrapping="Wrap" />
+                                <TextBlock Grid.Column="1" Text="{Binding PlatformSummary}" Style="{StaticResource BodyText}" FontSize="13" TextWrapping="Wrap" />
                             </Grid>
 
                             <Border Style="{StaticResource Divider}" Margin="0,0,0,9" />
@@ -376,7 +386,7 @@
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Grid.Column="0" Text="FLM 位置" Style="{StaticResource MutedText}" />
-                                <TextBlock Grid.Column="1" Text="{Binding InstallLocation}" FontFamily="{StaticResource MonoFont}" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextBrush}" />
+                                <TextBlock Grid.Column="1" Text="{Binding InstallLocation}" FontFamily="{StaticResource MonoFont}" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextBrush}" />
                             </Grid>
 
                             <Border Style="{StaticResource Divider}" Margin="0,0,0,9" />
@@ -387,12 +397,12 @@
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Grid.Column="0" Text="模型目录" Style="{StaticResource MutedText}" />
-                                <TextBlock Grid.Column="1" Text="{Binding ModelDirectory}" FontFamily="{StaticResource MonoFont}" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextBrush}" />
+                                <TextBlock Grid.Column="1" Text="{Binding ModelDirectory}" FontFamily="{StaticResource MonoFont}" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextBrush}" />
                             </Grid>
                         </StackPanel>
                     </StackPanel>
                 </Border>
-            </Grid>
+            </controls:ResponsiveColumns>
         </Grid>
     </ScrollViewer>
 </UserControl>

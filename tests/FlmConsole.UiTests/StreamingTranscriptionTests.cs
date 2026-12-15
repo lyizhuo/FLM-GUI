@@ -1,22 +1,22 @@
 using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Text;
 using FlmConsole.Core.Http;
 
 namespace FlmConsole.UiTests;
 
 /// <summary>
-/// The streaming transcription pipeline: SSE parsing through to the accumulated
-/// text. These exercise the same code path the ASR page uses.
+/// The streaming transcription pipeline driven through the real
+/// <see cref="FlmServerClient"/> mapping and a canned HTTP response. The
+/// previous version re-implemented the SSE parsing inside the test, so it
+/// passed even when the production mapping was broken.
 /// </summary>
 public class StreamingTranscriptionTests
 {
-    /// <summary>
-    /// Reads the events the server sends and rebuilds the transcript the way the
-    /// view model does, then checks the result is append-only.
-    /// </summary>
     [Fact]
-    public async Task Deltas_AccumulateIntoFinalText()
+    public async Task Streaming_Response_MapsDeltasDoneAndCompletion()
     {
-        // The exact event shape documented for r2t2.
         const string payload = """
             data: {"type":"transcript.text.delta","delta":"之前有顾客"}
 
@@ -30,89 +30,142 @@ public class StreamingTranscriptionTests
 
             """;
 
-        using var reader = new StringReader(payload);
-        var accumulated = new System.Text.StringBuilder();
-        string? finalText = null;
-        var sawDone = false;
+        var handler = new StubHttpHandler(HttpStatusCode.OK, payload, "text/event-stream");
+        var client = new FlmServerClient(new HttpClient(handler));
+        var chunks = new List<TranscriptionChunk>();
 
-        await foreach (var sse in SseReader.ReadAsync(reader))
+        await WithTempAudioAsync(async file =>
         {
-            if (sse.Data == "[DONE]")
+            await foreach (var chunk in client.TranscribeAsync(new TranscriptionRequest
             {
-                sawDone = true;
-                break;
-            }
-
-            using var doc = System.Text.Json.JsonDocument.Parse(sse.Data);
-            var root = doc.RootElement;
-            var type = root.GetProperty("type").GetString();
-
-            if (type == "transcript.text.delta")
+                FilePath = file,
+                Model = "r2t2:1.7b",
+                ResponseFormat = "json",
+                Stream = true,
+            }))
             {
-                accumulated.Append(root.GetProperty("delta").GetString());
+                chunks.Add(chunk);
             }
-            else if (type == "transcript.text.done")
-            {
-                finalText = root.GetProperty("text").GetString();
-            }
-        }
+        });
 
-        Assert.True(sawDone);
-        Assert.Equal("之前有顾客自己带酒水，也没加收钱或者不让喝。", accumulated.ToString());
-        Assert.Equal(accumulated.ToString(), finalText);
+        var deltas = chunks.Where(c => c.Kind == TranscriptionChunkKind.Delta)
+            .Select(c => c.Text)
+            .ToList();
+        Assert.Equal(["之前有顾客", "自己带酒水，", "也没加收钱或者不让喝。"], deltas);
+
+        var final = Assert.Single(chunks, c => c.Kind == TranscriptionChunkKind.Final);
+        Assert.Equal("之前有顾客自己带酒水，也没加收钱或者不让喝。", final.Text);
+        Assert.Null(final.RawText);
+        Assert.Contains(chunks, c => c.Kind == TranscriptionChunkKind.Completed);
+        Assert.DoesNotContain(chunks, c => c.Kind == TranscriptionChunkKind.Error);
     }
 
     [Fact]
-    public async Task Deltas_AreAppendOnly()
+    public async Task WholeFileJson_ExtractsDisplayTextAndKeepsRawResponse()
     {
-        // Every delta must extend the string received so far, never rewrite it:
-        // that is the model's guarantee and what lets the UI append text.
-        const string payload = """
-            data: {"type":"transcript.text.delta","delta":"一二三"}
+        const string body = """{"text":"这是一整段转写文本。","segments":[{"id":0,"start":0.0,"end":1.5}]}""";
+        var handler = new StubHttpHandler(HttpStatusCode.OK, body, "application/json");
+        var client = new FlmServerClient(new HttpClient(handler));
+        var chunks = new List<TranscriptionChunk>();
 
-            data: {"type":"transcript.text.delta","delta":"四五六"}
-
-            data: {"type":"transcript.text.delta","delta":"七八九"}
-
-            data: [DONE]
-
-            """;
-
-        using var reader = new StringReader(payload);
-        var history = new List<string>();
-        var current = string.Empty;
-
-        await foreach (var sse in SseReader.ReadAsync(reader))
+        await WithTempAudioAsync(async file =>
         {
-            if (sse.Data == "[DONE]")
+            await foreach (var chunk in client.TranscribeAsync(new TranscriptionRequest
             {
-                break;
+                FilePath = file,
+                Model = "whisper-v3:turbo",
+                ResponseFormat = "json",
+                Stream = false,
+            }))
+            {
+                chunks.Add(chunk);
             }
+        });
 
-            using var doc = System.Text.Json.JsonDocument.Parse(sse.Data);
-            current += doc.RootElement.GetProperty("delta").GetString();
-            history.Add(current);
-        }
-
-        Assert.Equal(["一二三", "一二三四五六", "一二三四五六七八九"], history);
-
-        // Each step starts with the previous value.
-        for (var i = 1; i < history.Count; i++)
-        {
-            Assert.StartsWith(history[i - 1], history[i], StringComparison.Ordinal);
-        }
+        var final = Assert.Single(chunks);
+        Assert.Equal(TranscriptionChunkKind.Final, final.Kind);
+        Assert.Equal("这是一整段转写文本。", final.Text);
+        Assert.Equal(body, final.RawText);
     }
 
     [Fact]
-    public async Task WholeFileResponse_ExtractsTextField()
+    public async Task WholeFileText_ReturnsRawBodyWithoutJsonParsing()
     {
-        // Whisper answers with a single JSON object rather than events.
-        const string body = """{"text":"这是一整段转写文本。"}""";
+        const string body = "这是纯文本转写结果。";
+        var handler = new StubHttpHandler(HttpStatusCode.OK, body, "text/plain");
+        var client = new FlmServerClient(new HttpClient(handler));
+        var chunks = new List<TranscriptionChunk>();
 
-        using var doc = System.Text.Json.JsonDocument.Parse(body);
-        var text = doc.RootElement.GetProperty("text").GetString();
+        await WithTempAudioAsync(async file =>
+        {
+            await foreach (var chunk in client.TranscribeAsync(new TranscriptionRequest
+            {
+                FilePath = file,
+                Model = "whisper-v3:turbo",
+                ResponseFormat = "text",
+                Stream = false,
+            }))
+            {
+                chunks.Add(chunk);
+            }
+        });
 
-        Assert.Equal("这是一整段转写文本。", text);
-        await Task.CompletedTask;
+        var final = Assert.Single(chunks);
+        Assert.Equal(TranscriptionChunkKind.Final, final.Kind);
+        Assert.Equal(body, final.Text);
+        Assert.Null(final.RawText);
+    }
+
+    [Fact]
+    public async Task ErrorResponse_YieldsErrorChunkWithServerMessage()
+    {
+        const string body = """{"error":{"message":"model not loaded","param":"model"}}""";
+        var handler = new StubHttpHandler(HttpStatusCode.BadRequest, body, "application/json");
+        var client = new FlmServerClient(new HttpClient(handler));
+        var chunks = new List<TranscriptionChunk>();
+
+        await WithTempAudioAsync(async file =>
+        {
+            await foreach (var chunk in client.TranscribeAsync(new TranscriptionRequest
+            {
+                FilePath = file,
+                Model = "missing:1b",
+                ResponseFormat = "json",
+                Stream = false,
+            }))
+            {
+                chunks.Add(chunk);
+            }
+        });
+
+        var error = Assert.Single(chunks);
+        Assert.Equal(TranscriptionChunkKind.Error, error.Kind);
+        Assert.Contains("model not loaded", error.Text);
+        Assert.Contains("model", error.Text);
+    }
+
+    private static async Task WithTempAudioAsync(Func<string, Task> action)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"flm-sse-{Guid.NewGuid():N}.wav");
+        await File.WriteAllBytesAsync(path, new byte[64]);
+        try
+        {
+            await action(path);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    private sealed class StubHttpHandler(HttpStatusCode status, string body, string mediaType) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(status)
+            {
+                Content = new StringContent(body, Encoding.UTF8, mediaType),
+            });
     }
 }

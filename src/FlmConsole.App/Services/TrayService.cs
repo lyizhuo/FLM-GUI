@@ -40,6 +40,7 @@ public sealed class TrayService(ILogger<TrayService> logger) : ITrayService, IDi
     private TaskbarIcon? _icon;
     private Window? _window;
     private System.Drawing.Icon? _generatedIcon;
+    private Action<string>? _diagnosticHandler;
     private bool _disposed;
 
     public bool IsInTray { get; private set; }
@@ -61,10 +62,14 @@ public sealed class TrayService(ILogger<TrayService> logger) : ITrayService, IDi
             Icon = _generatedIcon,
             ToolTipText = "FLM Console",
         };
+        TrayMenuPositioner.Register(_icon);
 
         _icon.TrayMouseDoubleClick += (_, _) => ShowWindow();
         _icon.ContextMenu = BuildMenu();
         _icon.TrayBalloonTipClicked += (_, _) => ShowWindow();
+
+        _diagnosticHandler = message => logger.LogInformation("{Message}", message);
+        TrayMenuPositioner.Diagnosed += _diagnosticHandler;
 
         logger.LogInformation("Tray icon created");
     }
@@ -73,9 +78,9 @@ public sealed class TrayService(ILogger<TrayService> logger) : ITrayService, IDi
     {
         var menu = new System.Windows.Controls.ContextMenu();
 
-        // Hardcodet opens the menu at the cursor with its top-left corner at
-        // the tray icon, i.e. down into the taskbar corner. Native tray menus
-        // open upward; reposition after the popup exists.
+        // Hardcodet only knows the cursor point. Reposition after WPF has
+        // created and measured the popup, then once more after Render because
+        // the first pass may still contain a zero/temporary menu size.
         menu.Opened += (_, _) =>
         {
             TrayMenuPositioner.PlaceAboveTray(menu);
@@ -175,10 +180,43 @@ public sealed class TrayService(ILogger<TrayService> logger) : ITrayService, IDi
 
         _disposed = true;
 
+        // Hardcodet's TaskbarIcon is a DispatcherObject and removes the notify
+        // icon through the UI dispatcher. App.OnExit can reach here on a
+        // thread-pool thread after an async await, so marshal the release when
+        // a dispatcher is still available.
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher is not null && !dispatcher.CheckAccess())
+        {
+            try
+            {
+                dispatcher.Invoke(DisposeOnUiThread);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException)
+            {
+                // The dispatcher is already shutting down; the process is
+                // exiting and the OS reclaims the icon.
+            }
+
+            return;
+        }
+
+        DisposeOnUiThread();
+    }
+
+    private void DisposeOnUiThread()
+    {
+        if (_diagnosticHandler is not null)
+        {
+            TrayMenuPositioner.Diagnosed -= _diagnosticHandler;
+            _diagnosticHandler = null;
+        }
+
         _icon?.Dispose();
         _icon = null;
+        TrayMenuPositioner.Register(null);
 
         _generatedIcon?.Dispose();
         _generatedIcon = null;
+        _window = null;
     }
 }

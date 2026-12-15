@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
+using System.Text.Json;
 using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -57,6 +58,9 @@ public sealed partial class TranscriptionViewModel : PageViewModel
     private int _receivedSegments;
     private double? _npuPercent;
     private int _lastLoggedMinute;
+    private string? _rawTranscript;
+    private string? _activeModelTag;
+    private bool _reloadingModels;
 
     public TranscriptionViewModel(
         IFlmServerClient client,
@@ -165,6 +169,12 @@ public sealed partial class TranscriptionViewModel : PageViewModel
 
     public bool CanTranscribe => HasAudioFile && SelectedModel is not null && !IsTranscribing;
 
+    /// <summary>The stream switch can only be changed when the model supports streaming and no job is running.</summary>
+    public bool CanToggleStreaming => CanStream && !IsTranscribing;
+
+    /// <summary>The chunk size row follows the stream switch, but is locked while transcribing.</summary>
+    public bool CanEditChunkSize => StreamEnabled && !IsTranscribing;
+
     /// <summary>Live stopwatch for the shell's transcription card; null when idle.</summary>
     public TimeSpan? TranscriptionElapsed => _transcriptionStopwatch?.Elapsed;
 
@@ -211,17 +221,36 @@ public sealed partial class TranscriptionViewModel : PageViewModel
             .ToList();
 
         var previous = SelectedModel?.Tag;
-        AsrModels.Clear();
-        foreach (var model in models)
+        var previousStream = StreamEnabled;
+        _reloadingModels = true;
+        try
         {
-            AsrModels.Add(model);
-        }
+            AsrModels.Clear();
+            foreach (var model in models)
+            {
+                AsrModels.Add(model);
+            }
 
-        // Keep the user's pick across reactivation; otherwise prefer a
-        // streaming-capable model so the richer path is the default.
-        SelectedModel = AsrModels.FirstOrDefault(m => m.Tag == previous)
-                        ?? AsrModels.FirstOrDefault(m => m.SupportsStreamingTranscription)
-                        ?? AsrModels.FirstOrDefault();
+            // Keep the user's pick across reactivation; otherwise prefer a
+            // streaming-capable model so the richer path is the default.
+            SelectedModel = AsrModels.FirstOrDefault(m => m.Tag == previous)
+                            ?? AsrModels.FirstOrDefault(m => m.SupportsStreamingTranscription)
+                            ?? AsrModels.FirstOrDefault();
+
+            // Clearing the list makes a bound ComboBox null its SelectedItem;
+            // restore the user's streaming choice instead of defaulting back on.
+            var supportsStreaming = SelectedModel?.SupportsStreamingTranscription ?? false;
+            var wantStreaming = previous is null ? true : previousStream;
+            StreamEnabled = supportsStreaming && wantStreaming;
+
+            CanStream = supportsStreaming;
+            StreamHint = BuildStreamHint(SelectedModel);
+            UpdateCommands();
+        }
+        finally
+        {
+            _reloadingModels = false;
+        }
     }
 
     partial void OnOutputDirectoryChanged(string value)
@@ -254,6 +283,14 @@ public sealed partial class TranscriptionViewModel : PageViewModel
     partial void OnSelectedModelChanged(FlmModel? value)
     {
         CanStream = value?.SupportsStreamingTranscription ?? false;
+        StreamHint = BuildStreamHint(value);
+
+        if (_reloadingModels)
+        {
+            UpdateCommands();
+            return;
+        }
+
         if (!CanStream)
         {
             StreamEnabled = false;
@@ -263,17 +300,16 @@ public sealed partial class TranscriptionViewModel : PageViewModel
             StreamEnabled = true;
         }
 
-        // Explain why streaming is unavailable rather than leaving a greyed-out
-        // switch with no reason shown.
-        StreamHint = value switch
+        UpdateCommands();
+    }
+
+    private static string BuildStreamHint(FlmModel? value) =>
+        value switch
         {
             null => "未检测到已安装的语音模型",
             { SupportsStreamingTranscription: true } => "流式输出（边转边显示）",
             _ => "流式输出不可用：当前模型只支持整文件转写",
         };
-
-        UpdateCommands();
-    }
 
     /// <summary>Label beside the streaming switch, explaining availability.</summary>
     [ObservableProperty]
@@ -281,7 +317,16 @@ public sealed partial class TranscriptionViewModel : PageViewModel
 
     partial void OnHasAudioFileChanged(bool value) => UpdateCommands();
 
-    partial void OnIsTranscribingChanged(bool value) => UpdateCommands();
+    partial void OnCanStreamChanged(bool value) => OnPropertyChanged(nameof(CanToggleStreaming));
+
+    partial void OnStreamEnabledChanged(bool value) => OnPropertyChanged(nameof(CanEditChunkSize));
+
+    partial void OnIsTranscribingChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanToggleStreaming));
+        OnPropertyChanged(nameof(CanEditChunkSize));
+        UpdateCommands();
+    }
 
     private void UpdateCommands()
     {
@@ -310,6 +355,11 @@ public sealed partial class TranscriptionViewModel : PageViewModel
     /// <summary>Accepts a dropped file.</summary>
     public void SetAudioFile(string path)
     {
+        if (IsTranscribing)
+        {
+            return;
+        }
+
         // Extensions lie: an m4a renamed to .wav is still AAC, and the server
         // sniffs the bytes. Decide by content instead of by suffix.
         AudioContainer container;
@@ -337,10 +387,32 @@ public sealed partial class TranscriptionViewModel : PageViewModel
         var format = string.IsNullOrEmpty(extension)
             ? "音频"
             : extension.TrimStart('.').ToUpperInvariant();
-        var info = new FileInfo(path);
-        var megabytes = info.Length / 1024d / 1024d;
+        var megabytes = 0d;
+        try
+        {
+            megabytes = new FileInfo(path).Length / 1024d / 1024d;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The file was removed between sniffing and sizing; keep the pick usable.
+        }
+
         AudioFileDetail = $"{format} · {megabytes:0.0} MB";
+        ResetResultState();
         UpdateCommands();
+    }
+
+    private void ResetResultState()
+    {
+        Transcript = string.Empty;
+        HasResult = false;
+        ResultMeta = "尚未开始";
+        StatusText = "就绪";
+        PerformanceText = "—";
+        IsStreamOutput = false;
+        _rawTranscript = null;
+        _receivedSegments = 0;
+        _lastLoggedMinute = -1;
     }
 
     [RelayCommand]
@@ -351,28 +423,28 @@ public sealed partial class TranscriptionViewModel : PageViewModel
         AudioFileName = string.Empty;
         AudioFileDetail = string.Empty;
         HasAudioFile = false;
-        Transcript = string.Empty;
-        HasResult = false;
-        ResultMeta = "尚未开始";
-        StatusText = "就绪";
-        PerformanceText = "—";
+        ResetResultState();
     }
 
     [RelayCommand(CanExecute = nameof(CanTranscribe))]
     private async Task TranscribeAsync()
     {
-        if (AudioFilePath is null || SelectedModel is null)
+        var audioPath = AudioFilePath;
+        var model = SelectedModel;
+        if (audioPath is null || model is null)
         {
             return;
         }
 
+        var modelTag = model.Tag;
         IsTranscribing = true;
         HasResult = false;
         Transcript = string.Empty;
+        _rawTranscript = null;
         StatusText = "准备中…";
         PerformanceText = "—";
 
-        var useStream = StreamEnabled && CanStream;
+        var useStream = StreamEnabled && model.SupportsStreamingTranscription;
         IsStreamOutput = useStream;
         ResultMeta = "准备中";
 
@@ -381,24 +453,25 @@ public sealed partial class TranscriptionViewModel : PageViewModel
         var buffer = new System.Text.StringBuilder();
         _receivedSegments = 0;
         _lastLoggedMinute = -1;
+        _activeModelTag = modelTag;
 
         _logger.LogInformation(
             "Transcription start: model={Model}, file={File}, size={SizeMb:0.0} MB",
-            SelectedModel.Tag, AudioFileName, SafeFileSize(AudioFilePath));
+            modelTag, AudioFileName, SafeFileSize(audioPath));
 
         try
         {
             // The page works from a stopped server: load the selected speech
             // model itself instead of making the user start it on the overview.
-            if (!await EnsureServerAsync(_transcriptionCts.Token).ConfigureAwait(true))
+            if (!await EnsureServerAsync(model, _transcriptionCts.Token).ConfigureAwait(true))
             {
-                StatusText = "启动失败";
+                StatusText = _transcriptionCts?.IsCancellationRequested == true ? "已取消" : "启动失败";
                 return;
             }
 
             // FLM decodes wav/flac/mp3/ogg itself; anything else (m4a, aac,
             // wma, mp4...) is converted to 16 kHz mono WAV first, locally.
-            if (_audioPreprocessor.NeedsConversion(AudioFilePath))
+            if (_audioPreprocessor.NeedsConversion(audioPath))
             {
                 StatusText = "正在转换音频…";
                 ResultMeta = "音频转换中";
@@ -416,7 +489,7 @@ public sealed partial class TranscriptionViewModel : PageViewModel
             });
 
             using var prepared = await _audioPreprocessor.PrepareAsync(
-                AudioFilePath, conversionProgress, _transcriptionCts.Token).ConfigureAwait(true);
+                audioPath, conversionProgress, _transcriptionCts.Token).ConfigureAwait(true);
             Volatile.Write(ref converting, 0);
             StatusText = "转写中…";
             ResultMeta = useStream ? "流式输出中" : "整文件转写中";
@@ -425,7 +498,7 @@ public sealed partial class TranscriptionViewModel : PageViewModel
             var request = new TranscriptionRequest
             {
                 FilePath = prepared.Path,
-                Model = SelectedModel.Tag,
+                Model = modelTag,
                 ResponseFormat = ResponseFormat,
                 Language = Language == "自动检测" ? null : Language,
                 Prompt = string.IsNullOrWhiteSpace(HotWords) ? null : HotWords,
@@ -446,6 +519,7 @@ public sealed partial class TranscriptionViewModel : PageViewModel
 
                     case TranscriptionChunkKind.Final:
                         Transcript = chunk.Text;
+                        _rawTranscript = chunk.RawText;
                         break;
 
                     case TranscriptionChunkKind.Error:
@@ -458,7 +532,7 @@ public sealed partial class TranscriptionViewModel : PageViewModel
             _transcriptionStopwatch.Stop();
             HasResult = !string.IsNullOrWhiteSpace(Transcript);
             StatusText = "完成";
-            ResultMeta = $"{SelectedModel.Tag} · {(Language == "自动检测" ? "自动检测" : Language)} · " +
+            ResultMeta = $"{modelTag} · {(Language == "自动检测" ? "自动检测" : Language)} · " +
                          (useStream ? "流式输出" : "整文件");
             PerformanceText = useStream
                 ? $"流式 · {_receivedSegments} 段 · 用时 {_transcriptionStopwatch.Elapsed.TotalSeconds:0.0}s"
@@ -466,7 +540,7 @@ public sealed partial class TranscriptionViewModel : PageViewModel
 
             History.Insert(0, new TranscriptionHistoryRow(
                 AudioFileName,
-                SelectedModel.Tag,
+                modelTag,
                 Language == "自动检测" ? "自动" : Language,
                 "—",
                 $"{_transcriptionStopwatch.Elapsed.TotalSeconds:0.0}s",
@@ -479,7 +553,7 @@ public sealed partial class TranscriptionViewModel : PageViewModel
 
             _logger.LogInformation(
                 "Transcription done: model={Model}, chars={Chars}, elapsed={Elapsed:0.0}s, saved={Saved}",
-                SelectedModel.Tag, Transcript.Length, _transcriptionStopwatch.Elapsed.TotalSeconds, savedPath);
+                modelTag, Transcript.Length, _transcriptionStopwatch.Elapsed.TotalSeconds, savedPath);
         }
         catch (OperationCanceledException) when (_transcriptionCts?.IsCancellationRequested == true)
         {
@@ -518,6 +592,7 @@ public sealed partial class TranscriptionViewModel : PageViewModel
             _transcriptionCts?.Dispose();
             _transcriptionCts = null;
             _transcriptionStopwatch = null;
+            _activeModelTag = null;
         }
     }
 
@@ -526,14 +601,15 @@ public sealed partial class TranscriptionViewModel : PageViewModel
     /// running, and waits when another start is already in flight. Never
     /// restarts a healthy server just to match the picker.
     /// </summary>
-    private async Task<bool> EnsureServerAsync(CancellationToken cancellationToken)
+    private async Task<bool> EnsureServerAsync(FlmModel model, CancellationToken cancellationToken)
     {
+        var modelTag = model.Tag;
         if (_serverHost.State == ServerState.Running)
         {
             // Running is not enough: Whisper only transcribes when serve was
             // started with -a, and a chat-only server has no ASR slot loaded.
             if (_serverHost.CurrentSettings is { AsrModel: { } asr } &&
-                string.Equals(asr, SelectedModel?.Tag, StringComparison.OrdinalIgnoreCase))
+                string.Equals(asr, modelTag, StringComparison.OrdinalIgnoreCase))
             {
                 ServerReady = true;
                 return true;
@@ -545,7 +621,22 @@ public sealed partial class TranscriptionViewModel : PageViewModel
         else if (_serverHost.State == ServerState.Starting)
         {
             StatusText = "等待服务启动…";
-            return await WaitForServerAsync(cancellationToken).ConfigureAwait(true);
+            if (!await WaitForServerAsync(cancellationToken).ConfigureAwait(true))
+            {
+                return false;
+            }
+
+            // Another start may have finished with a different (or no) ASR
+            // slot; only reuse a server that carries the model we need.
+            if (_serverHost.CurrentSettings is { AsrModel: { } runningAsr } &&
+                string.Equals(runningAsr, modelTag, StringComparison.OrdinalIgnoreCase))
+            {
+                ServerReady = true;
+                return true;
+            }
+
+            StatusText = "正在加载语音模型…";
+            ResultMeta = "切换服务配置";
         }
         else
         {
@@ -558,7 +649,7 @@ public sealed partial class TranscriptionViewModel : PageViewModel
         // server first, which is the only way FLM can gain an ASR model.
         var settings = (_serverHost.CurrentSettings ?? new ServeSettings()) with
         {
-            AsrModel = SelectedModel?.Tag,
+            AsrModel = modelTag,
             Port = _serverHost.CurrentSettings?.Port ?? _client.Options.Port,
             Host = _serverHost.CurrentSettings?.Host ?? _client.Options.Host,
         };
@@ -601,6 +692,18 @@ public sealed partial class TranscriptionViewModel : PageViewModel
         _serverHost.StateChanged += OnStateChanged;
         try
         {
+            // Re-check after subscribing: the state may have changed between
+            // the first check and the += above.
+            var current = _serverHost.State;
+            if (current == ServerState.Running)
+            {
+                completion.TrySetResult(true);
+            }
+            else if (current is ServerState.Stopped or ServerState.Failed)
+            {
+                completion.TrySetResult(false);
+            }
+
             var completed = await completion.Task
                 .WaitAsync(TimeSpan.FromSeconds(120), cancellationToken).ConfigureAwait(true);
 
@@ -668,7 +771,7 @@ public sealed partial class TranscriptionViewModel : PageViewModel
             _lastLoggedMinute = minute;
             _logger.LogInformation(
                 "Transcription still running: model={Model}, {Minutes} min, NPU={Npu}",
-                SelectedModel?.Tag, minute, _npuPercent);
+                _activeModelTag, minute, _npuPercent);
         }
     }
 
@@ -701,10 +804,11 @@ public sealed partial class TranscriptionViewModel : PageViewModel
         try
         {
             Directory.CreateDirectory(directory);
+            var content = BuildExportContent();
             var targetPath = NextAvailablePath(Path.Combine(
                 directory,
                 BuildExportFileName(AudioFileName, ExtensionFor(ResponseFormat))));
-            File.WriteAllText(targetPath, Transcript);
+            File.WriteAllText(targetPath, content);
             return targetPath;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -797,7 +901,7 @@ public sealed partial class TranscriptionViewModel : PageViewModel
     {
         try
         {
-            File.WriteAllText(path, Transcript);
+            File.WriteAllText(path, BuildExportContent());
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -806,6 +910,23 @@ public sealed partial class TranscriptionViewModel : PageViewModel
             _notifications.Error("保存转写结果失败", ex.Message);
             return false;
         }
+    }
+
+    /// <summary>
+    /// Content matching the selected response format. JSON formats keep the
+    /// server's raw response when it came back non-streamed; otherwise a
+    /// minimal valid JSON object is produced so the .json extension is honest.
+    /// </summary>
+    private string BuildExportContent()
+    {
+        if (ResponseFormat is "json" or "verbose_json")
+        {
+            return !string.IsNullOrEmpty(_rawTranscript)
+                ? _rawTranscript
+                : JsonSerializer.Serialize(new { text = Transcript });
+        }
+
+        return Transcript;
     }
 
     private static string BuildExportFileName(string audioFileName, string extension)

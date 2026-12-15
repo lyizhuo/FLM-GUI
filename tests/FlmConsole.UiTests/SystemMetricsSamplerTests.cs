@@ -38,4 +38,19 @@ public class SystemMetricsSamplerTests
             Assert.False(string.IsNullOrWhiteSpace(second.GpuName));
         }
     }
+
+    [Fact]
+    public void Sample_AfterDispose_ReturnsEmptyAndDoesNotReopenHandles()
+    {
+        var sampler = new SystemMetricsSampler();
+
+        _ = sampler.Sample();
+        sampler.Dispose();
+
+        var after = sampler.Sample();
+        Assert.Equal(SystemMetrics.Empty, after);
+
+        // Dispose is idempotent and a second call must not throw.
+        sampler.Dispose();
+    }
 }

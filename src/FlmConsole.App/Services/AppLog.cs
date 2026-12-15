@@ -56,10 +56,22 @@ public sealed class FileLoggerProvider : ILoggerProvider
             try
             {
                 Directory.CreateDirectory(AppLog.Directory);
-                var file = new FileInfo(AppLog.FilePath);
-                if (file.Exists && file.Length > MaxBytes)
+
+                // Rotation is best-effort and must not stop new lines: a reader
+                // holding flm-console.1.log open would make File.Move fail, and
+                // the log would then stop growing forever while it stays above
+                // the limit.
+                try
                 {
-                    File.Move(AppLog.FilePath, Path.Combine(AppLog.Directory, "flm-console.1.log"), overwrite: true);
+                    var file = new FileInfo(AppLog.FilePath);
+                    if (file.Exists && file.Length > MaxBytes)
+                    {
+                        File.Move(AppLog.FilePath, Path.Combine(AppLog.Directory, "flm-console.1.log"), overwrite: true);
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // Keep appending to the current file until rotation can run.
                 }
 
                 File.AppendAllText(AppLog.FilePath, line.ToString() + Environment.NewLine, Encoding.UTF8);

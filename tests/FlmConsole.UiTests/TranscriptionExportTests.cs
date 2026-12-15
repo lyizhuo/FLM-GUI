@@ -1,4 +1,5 @@
 using System.IO;
+using System.Text.Json;
 using FlmConsole.App.Services;
 using FlmConsole.App.ViewModels.Pages;
 using FlmConsole.Core.Cli;
@@ -43,12 +44,19 @@ public class TranscriptionExportTests
 
             var first = Path.Combine(outputDirectory, "meeting.json");
             Assert.True(File.Exists(first), $"没有写入 {first}");
-            Assert.Contains("第一行", File.ReadAllText(first));
+            using (var doc = JsonDocument.Parse(File.ReadAllText(first)))
+            {
+                Assert.Equal("第一行\n第二行", doc.RootElement.GetProperty("text").GetString());
+            }
 
             vm.ExportTranscriptCommand.Execute(null);
 
             var second = Path.Combine(outputDirectory, "meeting (2).json");
             Assert.True(File.Exists(second), $"第二次导出没有加序号：{second}");
+            using (var doc = JsonDocument.Parse(File.ReadAllText(second)))
+            {
+                Assert.Equal("第一行\n第二行", doc.RootElement.GetProperty("text").GetString());
+            }
         }
         finally
         {
@@ -77,7 +85,7 @@ public class TranscriptionExportTests
                 new StubServerHost(),
                 NullLogger<TranscriptionViewModel>.Instance)
             {
-                Transcript = "{}",
+                Transcript = "hello",
                 AudioFileName = "meeting.mp3",
                 ResponseFormat = "verbose_json",
                 OutputDirectory = outputDirectory,
@@ -86,6 +94,9 @@ public class TranscriptionExportTests
             vm.ExportTranscriptCommand.Execute(null);
 
             Assert.True(File.Exists(Path.Combine(outputDirectory, "meeting.json")));
+            using var doc = JsonDocument.Parse(
+                File.ReadAllText(Path.Combine(outputDirectory, "meeting.json")));
+            Assert.Equal("hello", doc.RootElement.GetProperty("text").GetString());
         }
         finally
         {
@@ -127,4 +138,3 @@ public class TranscriptionExportTests
         }
     }
 }
-

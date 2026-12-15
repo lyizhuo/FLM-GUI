@@ -197,11 +197,20 @@ public enum ChatChunkKind
 
 public sealed record ChatCompletionResult(bool Success, string Content, string? Reasoning, int? PromptTokens, int? CompletionTokens);
 
-public sealed record TranscriptionChunk(TranscriptionChunkKind Kind, string Text = "")
+/// <summary>
+/// One step of a transcription. <see cref="RawText"/> carries the server's raw
+/// response body when the caller asked for a JSON format and the response was
+/// not streamed, so exports can keep the original JSON.
+/// </summary>
+public sealed record TranscriptionChunk(
+    TranscriptionChunkKind Kind,
+    string Text = "",
+    string? RawText = null)
 {
     public static TranscriptionChunk Delta(string text) => new(TranscriptionChunkKind.Delta, text);
 
-    public static TranscriptionChunk Final(string text) => new(TranscriptionChunkKind.Final, text);
+    public static TranscriptionChunk Final(string text, string? rawText = null) =>
+        new(TranscriptionChunkKind.Final, text, rawText);
 
     public static TranscriptionChunk Completed() => new(TranscriptionChunkKind.Completed);
 

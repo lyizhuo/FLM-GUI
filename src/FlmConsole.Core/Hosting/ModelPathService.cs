@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using System.Security;
 using Microsoft.Extensions.Logging;
 using Microsoft.Win32;
 
@@ -48,9 +49,23 @@ public enum ModelPathSource
     Default,
 }
 
+/// <summary>
+/// A model path that cannot be used: invalid input, the <c>models</c> folder
+/// itself, or a registry failure. Derives from <see cref="InvalidOperationException"/>
+/// so callers can surface the message without depending on this type.
+/// </summary>
+public sealed class ModelPathException : InvalidOperationException
+{
+    public ModelPathException(string message, Exception? inner = null) : base(message, inner)
+    {
+    }
+}
+
 public sealed class ModelPathService(ILogger<ModelPathService> logger) : IModelPathService
 {
     private const string VariableName = "FLM_MODEL_PATH";
+    private const string ModelsFolderName = "models";
+    private const string DefaultFolderName = ".flm";
 
     /// <summary>
     /// The base directory FLM uses when no override is set.
@@ -65,40 +80,65 @@ public sealed class ModelPathService(ILogger<ModelPathService> logger) : IModelP
     public string DefaultPath =>
         Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            ".flm");
-
-    /// <summary>
-    /// The folder that actually holds the model packages.
-    /// </summary>
-    public string PackagesDirectory => Path.Combine(CurrentPath, "models");
+            DefaultFolderName);
 
     public string CurrentPath
     {
         get
         {
-            var fromEnv = Environment.GetEnvironmentVariable(VariableName);
-            return string.IsNullOrWhiteSpace(fromEnv) ? DefaultPath : fromEnv;
+            var raw = Environment.GetEnvironmentVariable(VariableName);
+            var value = NormalizeEnvironmentValue(raw);
+            if (value is null)
+            {
+                if (raw is not null)
+                {
+                    // FLM only checks for an empty string, so a whitespace-only
+                    // value would be inherited verbatim and used as a path.
+                    // Drop it from this process so children fall back to the
+                    // default, the same way the UI reports it.
+                    Environment.SetEnvironmentVariable(VariableName, null);
+                }
+
+                return DefaultPath;
+            }
+
+            if (!string.Equals(raw, value, StringComparison.Ordinal))
+            {
+                // Surrounding whitespace is not part of the path; keep this
+                // process (and its children) in line with what we display.
+                Environment.SetEnvironmentVariable(VariableName, value);
+            }
+
+            return value;
         }
     }
 
     public ModelPathSource Source =>
-        string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(VariableName))
+        NormalizeEnvironmentValue(Environment.GetEnvironmentVariable(VariableName)) is null
             ? ModelPathSource.Default
             : ModelPathSource.UserEnvironment;
 
     public Task<string> SetPathAsync(string path, CancellationToken cancellationToken = default)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return Task.FromCanceled<string>(cancellationToken);
+        }
 
-        var full = Path.GetFullPath(path);
-        if (!System.IO.Directory.Exists(full))
+        var full = NormalizePath(path);
+        if (!Directory.Exists(full))
         {
             throw new DirectoryNotFoundException($"目录不存在：{full}");
         }
 
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return Task.FromCanceled<string>(cancellationToken);
+        }
+
         PersistForCurrentUser(full);
 
-        // Make it visible to this process too, so BuildChildEnvironment agrees.
+        // Make it visible to this process too, so child processes inherit it.
         Environment.SetEnvironmentVariable(VariableName, full);
         logger.LogInformation("FLM_MODEL_PATH set to {Path}", full);
 
@@ -107,6 +147,11 @@ public sealed class ModelPathService(ILogger<ModelPathService> logger) : IModelP
 
     public Task ClearPathAsync(CancellationToken cancellationToken = default)
     {
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return Task.FromCanceled(cancellationToken);
+        }
+
         PersistForCurrentUser(null);
         Environment.SetEnvironmentVariable(VariableName, null);
         logger.LogInformation("FLM_MODEL_PATH override cleared");
@@ -126,11 +171,74 @@ public sealed class ModelPathService(ILogger<ModelPathService> logger) : IModelP
         return env;
     }
 
+    /// <summary>
+    /// Interprets a raw <c>FLM_MODEL_PATH</c> value. Whitespace-only values
+    /// count as unset and surrounding whitespace is trimmed, matching what the
+    /// UI shows and what child processes should see.
+    /// </summary>
+    internal static string? NormalizeEnvironmentValue(string? raw) =>
+        string.IsNullOrWhiteSpace(raw) ? null : raw.Trim();
+
+    /// <summary>
+    /// Validates a user-supplied model base directory and returns its full
+    /// path. FLM appends <c>models</c> to FLM_MODEL_PATH itself, so pointing
+    /// the variable at <c>...\.flm\models</c> would make FLM look in
+    /// <c>...\.flm\models\models</c> and report nothing installed; that exact
+    /// mistake is rejected with a suggestion instead of being persisted.
+    /// </summary>
+    internal static string NormalizePath(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            throw new ModelPathException("模型路径不能为空。如要恢复默认路径，请使用「恢复默认」。");
+        }
+
+        string full;
+        try
+        {
+            full = Path.GetFullPath(path.Trim()).Trim();
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or SecurityException)
+        {
+            throw new ModelPathException($"模型路径无效：{path.Trim()}", ex);
+        }
+
+        if (IsModelsFolderOfDefault(full))
+        {
+            var parent = Path.GetDirectoryName(TrimTrailingSeparators(full)) ?? DefaultFolderName;
+            throw new ModelPathException(
+                $"FLM_MODEL_PATH 应指向父目录（{parent}），不要包含 models。" +
+                $"请选择 {parent} 或其它父目录。");
+        }
+
+        return full;
+    }
+
+    /// <summary>True for <c>...\.flm\models</c>, case-insensitive.</summary>
+    internal static bool IsModelsFolderOfDefault(string fullPath)
+    {
+        var trimmed = TrimTrailingSeparators(fullPath);
+        if (!string.Equals(Path.GetFileName(trimmed), ModelsFolderName, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var parent = Path.GetDirectoryName(trimmed);
+        return parent is not null &&
+               string.Equals(
+                   Path.GetFileName(TrimTrailingSeparators(parent)),
+                   DefaultFolderName,
+                   StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string TrimTrailingSeparators(string path) =>
+        path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
     private static void PersistForCurrentUser(string? value)
     {
         if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
         {
-            throw new PlatformNotSupportedException("当前版本仅支持 Windows。");
+            throw new ModelPathException("当前版本仅支持 Windows。");
         }
 
         PersistWindows(value);
@@ -139,18 +247,25 @@ public sealed class ModelPathService(ILogger<ModelPathService> logger) : IModelP
     [SupportedOSPlatform("windows")]
     private static void PersistWindows(string? value)
     {
-        // HKCU\Environment is the per-user block that Explorer broadcasts a
-        // change notification for, so already-open shells can pick it up.
-        using var key = Registry.CurrentUser.OpenSubKey("Environment", writable: true)
-                        ?? throw new InvalidOperationException("无法打开用户环境变量注册表项。");
+        try
+        {
+            // HKCU\Environment is the per-user block that Explorer broadcasts a
+            // change notification for, so already-open shells can pick it up.
+            using var key = Registry.CurrentUser.OpenSubKey("Environment", writable: true)
+                            ?? throw new ModelPathException("无法打开用户环境变量注册表项（HKCU\\Environment）。");
 
-        if (value is null)
-        {
-            key.DeleteValue(VariableName, throwOnMissingValue: false);
+            if (value is null)
+            {
+                key.DeleteValue(VariableName, throwOnMissingValue: false);
+            }
+            else
+            {
+                key.SetValue(VariableName, value, RegistryValueKind.String);
+            }
         }
-        else
+        catch (SecurityException ex)
         {
-            key.SetValue(VariableName, value, RegistryValueKind.String);
+            throw new ModelPathException("没有权限修改用户环境变量（HKCU\\Environment）。", ex);
         }
 
         BroadcastEnvironmentChange();

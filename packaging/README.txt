@@ -32,5 +32,5 @@ FastFlowLM 的 Windows 图形界面。模型下载、服务启动、对话、语
 ----
 - 本包未签名，Windows 可能在首次运行时显示 SmartScreen 提示。
 - 关闭窗口默认最小化到托盘；托盘菜单的「退出」才会结束进程。
-- NPU / iGPU 负载由 Windows 性能计数器读取；FLM Core 只补充可用状态和
+- NPU / CPU / 内存负载由 Windows 读取；FLM Core 只补充可用状态和
   活动请求数，读不到利用率时不会显示编造的百分比。

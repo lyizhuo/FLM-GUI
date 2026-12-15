@@ -23,6 +23,9 @@
             <DataTemplate DataType="{x:Type vm:TranscriptionViewModel}">
                 <views:TranscriptionView />
             </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:TranslationViewModel}">
+                <views:TranslationView />
+            </DataTemplate>
             <DataTemplate DataType="{x:Type vm:ChatViewModel}">
                 <views:ChatView />
             </DataTemplate>
@@ -43,11 +46,8 @@
             <converters:InverseBoolConverter x:Key="InverseBool" />
             <converters:StringNotEmptyToVisibilityConverter x:Key="StringNotEmptyToVisibility" />
             <converters:ZeroToVisibilityConverter x:Key="ZeroToVisibility" />
-            <converters:KindToBadgeBrushConverter x:Key="KindToBadgeBrush" />
             <converters:KindToBadgeTextConverter x:Key="KindToBadgeText" />
-            <converters:PercentToWidthConverter x:Key="PercentToWidth" />
             <converters:RatioToWidthConverter x:Key="RatioToWidth" />
-            <converters:ToastKindToBrushConverter x:Key="ToastKindToBrush" />
             <converters:EqualityToBoolConverter x:Key="EqualityToBool" />
             <converters:SamplesToPointsConverter x:Key="SamplesToPoints" />
         </ResourceDictionary>

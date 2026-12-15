@@ -44,9 +44,11 @@ public class ChatEndToEndTests
         var client = new FlmServerClient(CreateClient());
 
         var catalog = new ModelCatalog(cli, NullLogger<ModelCatalog>.Instance);
+        var host = new AlreadyRunningHost();
         var vm = new ChatViewModel(
             client,
             catalog,
+            host,
             new SilentNotifications(),
             NullLogger<ChatViewModel>.Instance);
 
@@ -61,6 +63,15 @@ public class ChatEndToEndTests
         Assert.NotNull(vm.SelectedModel);
         Assert.True(vm.ServerReady);
 
+        // The live server already has some LLM loaded; tell the host it matches
+        // the picker so EnsureServerAsync reuses it instead of trying to restart.
+        host.CurrentSettings = new ServeSettings
+        {
+            ChatModel = vm.SelectedModel!.Tag,
+            Port = client.Options.Port,
+            Host = client.Options.Host,
+        };
+
         vm.Input = "Reply with exactly: hello.";
         Assert.True(vm.CanSend);
 
@@ -74,6 +85,44 @@ public class ChatEndToEndTests
         Assert.False(string.IsNullOrWhiteSpace(reply.Text), $"模型没有返回文本。状态：{vm.ContextUsage}");
         Assert.DoesNotContain("请求失败", reply.Text);
         Assert.Contains("tok/s", reply.Stats);
+        Assert.Equal(0, host.StartCount);
+    }
+
+    /// <summary>
+    /// A host that reports the externally started test server as already
+    /// running, so chat never tries to spawn a second <c>flm serve</c>.
+    /// </summary>
+    private sealed class AlreadyRunningHost : IFlmServerHost
+    {
+        public ServerState State => ServerState.Running;
+
+        public IReadOnlyList<string> Arguments => [];
+
+        public ServeSettings? CurrentSettings { get; set; }
+
+        public int StartCount { get; private set; }
+
+        public event EventHandler<ServerState>? StateChanged
+        {
+            add { }
+            remove { }
+        }
+
+        public event EventHandler<FlmOutputLine>? LogReceived
+        {
+            add { }
+            remove { }
+        }
+
+        public Task<bool> StartAsync(ServeSettings settings, CancellationToken cancellationToken = default)
+        {
+            StartCount++;
+            return Task.FromResult(false);
+        }
+
+        public Task StopAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
     private sealed class SilentNotifications : INotificationService

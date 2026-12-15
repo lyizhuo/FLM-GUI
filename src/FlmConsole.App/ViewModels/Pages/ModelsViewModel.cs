@@ -143,9 +143,6 @@ public sealed partial class ModelCardViewModel : ObservableObject
                 ? "已安装"
                 : "未安装";
 
-    /// <summary>Freshly pulled models need a catalogue reload to flip to installed.</summary>
-    [ObservableProperty]
-    private bool _justInstalled;
 }
 
 /// <summary>
@@ -174,6 +171,8 @@ public sealed partial class ModelsViewModel : PageViewModel
     private const int CardBatchSize = 6;
 
     private int _filterGeneration;
+    private bool _isLoadingCatalog;
+    private bool _pendingForceReload;
 
     public ModelsViewModel(
         IModelCatalog catalog,
@@ -341,7 +340,7 @@ public sealed partial class ModelsViewModel : PageViewModel
         await LoadCatalogAsync(force: true).ConfigureAwait(true);
     }
 
-    [RelayCommand]
+    [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task DownloadAsync(ModelCardViewModel? card)
     {
         if (card is null || card.IsDownloading)
@@ -350,23 +349,35 @@ public sealed partial class ModelsViewModel : PageViewModel
         }
 
         card.IsDownloading = true;
-        card.JustInstalled = false;
         ActiveDownloads.Add(card);
-        HasActiveDownloads = true;
+        HasActiveDownloads = ActiveDownloads.Count > 0;
 
         try
         {
             var useModelScope = _settingsStore.Load().UseModelScope;
-            var ok = await _downloads.DownloadAsync(card.Tag, useModelScope: useModelScope).ConfigureAwait(true);
-            if (ok)
+            var outcome = await _downloads
+                .DownloadAsync(card.Tag, useModelScope: useModelScope)
+                .ConfigureAwait(true);
+
+            if (outcome == DownloadOutcome.Completed)
             {
-                card.JustInstalled = true;
+                // Stop showing it as an active download before reloading so
+                // the rebuilt card and ActiveDownloads point at the same object.
+                card.IsDownloading = false;
+                ActiveDownloads.Remove(card);
+                HasActiveDownloads = ActiveDownloads.Count > 0;
+
                 await LoadCatalogAsync(force: true).ConfigureAwait(true);
             }
-            else
+            else if (outcome == DownloadOutcome.Failed)
             {
                 _notifications.Error($"{card.Tag} 下载失败", "详情见日志");
             }
+            // Cancelled is already reported by the shell's download card.
+        }
+        catch (OperationCanceledException)
+        {
+            // Cancellation is not a failure; the top-bar card shows it.
         }
         catch (Exception ex)
         {
@@ -397,7 +408,7 @@ public sealed partial class ModelsViewModel : PageViewModel
     [RelayCommand]
     private async Task LoadAsync(ModelCardViewModel? card)
     {
-        if (card is null)
+        if (card is null || card.IsBusy)
         {
             return;
         }
@@ -411,22 +422,41 @@ public sealed partial class ModelsViewModel : PageViewModel
         card.IsBusy = true;
         try
         {
-            // A chat request naming the model makes the server load it.
-            var result = await _client.CompleteChatAsync(new ChatRequest
+            var current = _serverHost.CurrentSettings;
+            var settings = current ?? new ServeSettings
             {
-                Model = card.Tag,
-                Messages = [new ChatMessage { Role = "user", Content = "hi" }],
-                Stream = false,
-            }).ConfigureAwait(true);
+                Port = _client.Options.Port,
+                Host = _client.Options.Host,
+            };
 
-            if (result.Success)
+            settings = card.Model.IsSpeechRecognition || card.Model.Kind == FlmModelKind.Asr
+                ? settings with { AsrModel = card.Tag }
+                : card.Model.Kind switch
+                {
+                    FlmModelKind.Embedding => settings with { EmbeddingModel = card.Tag },
+                    FlmModelKind.Decision => settings with { DecisionModel = card.Tag },
+                    _ => settings with { ChatModel = card.Tag },
+                };
+
+            var started = await _serverHost.StartAsync(settings).ConfigureAwait(true);
+
+            if (started)
             {
                 _notifications.Success($"已加载 {card.Tag}", "模型已驻留到 NPU");
             }
             else
             {
-                _notifications.Error($"加载 {card.Tag} 失败", result.Content);
+                _notifications.Error($"加载 {card.Tag} 失败", "详情见「服务与 API」的日志");
             }
+        }
+        catch (OperationCanceledException)
+        {
+            _notifications.Warning($"加载 {card.Tag} 已取消");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to load {Tag}", card.Tag);
+            _notifications.Error($"加载 {card.Tag} 失败", ex.Message);
         }
         finally
         {
@@ -437,7 +467,7 @@ public sealed partial class ModelsViewModel : PageViewModel
     [RelayCommand]
     private async Task RemoveAsync(ModelCardViewModel? card)
     {
-        if (card is null)
+        if (card is null || card.IsBusy)
         {
             return;
         }
@@ -445,12 +475,23 @@ public sealed partial class ModelsViewModel : PageViewModel
         card.IsBusy = true;
         try
         {
-            await _downloads.RemoveAsync(card.Tag).ConfigureAwait(true);
+            var removed = await _downloads.RemoveAsync(card.Tag).ConfigureAwait(true);
+            if (!removed)
+            {
+                _notifications.Error($"删除 {card.Tag} 失败", "详情见日志");
+                return;
+            }
+
             _notifications.Success($"已删除 {card.Tag}");
             await LoadCatalogAsync(force: true).ConfigureAwait(true);
         }
+        catch (OperationCanceledException)
+        {
+            _notifications.Warning($"删除 {card.Tag} 已取消");
+        }
         catch (Exception ex)
         {
+            _logger.LogError(ex, "Failed to remove {Tag}", card.Tag);
             _notifications.Error($"删除 {card.Tag} 失败", ex.Message);
         }
         finally
@@ -462,7 +503,7 @@ public sealed partial class ModelsViewModel : PageViewModel
     [RelayCommand]
     private async Task VerifyAsync(ModelCardViewModel? card)
     {
-        if (card is null)
+        if (card is null || card.IsBusy)
         {
             return;
         }
@@ -481,32 +522,14 @@ public sealed partial class ModelsViewModel : PageViewModel
                 _notifications.Warning($"{card.Tag} 校验未通过", "可以尝试强制重新下载");
             }
         }
-        finally
+        catch (OperationCanceledException)
         {
-            card.IsBusy = false;
+            _notifications.Warning($"{card.Tag} 校验已取消");
         }
-    }
-
-    [RelayCommand]
-    private async Task EstimateAsync(ModelCardViewModel? card)
-    {
-        if (card is null)
+        catch (Exception ex)
         {
-            return;
-        }
-
-        card.IsBusy = true;
-        try
-        {
-            var bytes = await _downloads.EstimateAsync(card.Tag).ConfigureAwait(true);
-            if (bytes is { } size)
-            {
-                _notifications.Info($"{card.Tag} 需要 {size / 1_000_000_000d:0.0} GB", "flm pull --dry-run");
-            }
-            else
-            {
-                _notifications.Warning($"{card.Tag} 无法预估体积", "服务端未返回总量");
-            }
+            _logger.LogError(ex, "Verification failed for {Tag}", card.Tag);
+            _notifications.Error($"{card.Tag} 校验失败", ex.Message);
         }
         finally
         {
@@ -538,11 +561,45 @@ public sealed partial class ModelsViewModel : PageViewModel
 
     private async Task LoadCatalogAsync(bool force, CancellationToken cancellationToken = default)
     {
-        if (IsLoading)
+        if (_isLoadingCatalog)
         {
+            // A forced refresh requested while another load is running must not
+            // be dropped; run it as soon as the current pass finishes.
+            if (force)
+            {
+                _pendingForceReload = true;
+            }
+
             return;
         }
 
+        _isLoadingCatalog = true;
+        try
+        {
+            var currentForce = force;
+            while (true)
+            {
+                await LoadCatalogCoreAsync(currentForce, cancellationToken).ConfigureAwait(true);
+
+                if (!_pendingForceReload)
+                {
+                    break;
+                }
+
+                _pendingForceReload = false;
+                currentForce = true;
+                cancellationToken = CancellationToken.None;
+            }
+        }
+        finally
+        {
+            _isLoadingCatalog = false;
+            _pendingForceReload = false;
+        }
+    }
+
+    private async Task LoadCatalogCoreAsync(bool force, CancellationToken cancellationToken)
+    {
         // The shared catalogue is usually warm already (the overview loads it
         // at startup); only show the full-page loader when flm list will really
         // run, not for a cached read that returns immediately.
@@ -557,6 +614,15 @@ public sealed partial class ModelsViewModel : PageViewModel
                 .ConfigureAwait(true);
 
             CatalogPath = _modelPath.CurrentPath;
+
+            // The catalogue keeps its previous cache on a failed refresh. Tell
+            // the user why the list may be stale, but keep showing the cache.
+            var lastError = _catalog.LastError;
+            if (!string.IsNullOrWhiteSpace(lastError) && (force || _catalog.LoadedAt is null))
+            {
+                _notifications.Warning("读取模型目录失败", lastError);
+            }
+
             BuildFilters();
             loaded = true;
         }
@@ -578,7 +644,14 @@ public sealed partial class ModelsViewModel : PageViewModel
         {
             // Drop the full-page loader before appending cards, so the grid
             // becomes visible and grows in batches instead of freezing.
-            await ApplyFiltersAsync(cancellationToken).ConfigureAwait(true);
+            try
+            {
+                await ApplyFiltersAsync(cancellationToken).ConfigureAwait(true);
+            }
+            catch (OperationCanceledException)
+            {
+                // Navigating away mid-load is normal.
+            }
         }
     }
 
@@ -652,6 +725,8 @@ public sealed partial class ModelsViewModel : PageViewModel
     private async Task ApplyFiltersAsync(CancellationToken cancellationToken = default)
     {
         var generation = ++_filterGeneration;
+        var selectedTag = SelectedModel?.Tag;
+        var detailWasOpen = IsDetailOpen;
 
         IEnumerable<FlmModel> query = _allModels;
 
@@ -701,6 +776,7 @@ public sealed partial class ModelsViewModel : PageViewModel
 
         if (results.Count == 0)
         {
+            SyncSelectedModelAfterReload(selectedTag, detailWasOpen);
             return;
         }
 
@@ -738,7 +814,31 @@ public sealed partial class ModelsViewModel : PageViewModel
         {
             IsLoadingCards = false;
             LoadingText = string.Empty;
+            SyncSelectedModelAfterReload(selectedTag, detailWasOpen);
         }
+    }
+
+    /// <summary>
+    /// Points the open detail drawer at the refreshed card for the same tag so
+    /// it does not keep showing the pre-download metadata or actions.
+    /// </summary>
+    private void SyncSelectedModelAfterReload(string? selectedTag, bool detailWasOpen)
+    {
+        if (!detailWasOpen || selectedTag is null)
+        {
+            return;
+        }
+
+        var model = _allModels.FirstOrDefault(m =>
+            string.Equals(m.Tag, selectedTag, StringComparison.Ordinal));
+        if (model is null)
+        {
+            IsDetailOpen = false;
+            SelectedModel = null;
+            return;
+        }
+
+        SelectedModel = GetOrCreateCard(model);
     }
 
     /// <summary>
@@ -766,9 +866,12 @@ public sealed partial class ModelsViewModel : PageViewModel
     {
         // Reuse the card view model across filter changes so its download
         // progress and busy state survive a search or a chip click.
-        if (_cardCache.TryGetValue(model.Tag, out var card) && card.Model == model)
+        if (_cardCache.TryGetValue(model.Tag, out var card))
         {
-            return card;
+            if (ReferenceEquals(card.Model, model) || card.Model == model || card.IsDownloading)
+            {
+                return card;
+            }
         }
 
         card = new ModelCardViewModel(model);
@@ -795,7 +898,7 @@ public sealed partial class ModelsViewModel : PageViewModel
         card.DownloadDetail = progress.State switch
         {
             DownloadState.Downloading when progress.BytesTotal is { } total =>
-                $"{progress.BytesDownloaded / 1_000_000d:0} / {total / 1_000_000d:0} MB",
+                $"{(progress.BytesDownloaded ?? 0) / 1_000_000d:0} / {total / 1_000_000d:0} MB",
             DownloadState.Verifying => "校验中…",
             DownloadState.Completed => "已完成",
             DownloadState.Failed => "失败",

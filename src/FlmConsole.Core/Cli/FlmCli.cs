@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
 using Microsoft.Extensions.Logging;
@@ -26,6 +27,8 @@ public interface IFlmCli
 {
     /// <summary>
     /// Runs a command to completion and captures its output.
+    /// Throws <see cref="TimeoutException"/> when <c>timeout</c> elapses and
+    /// <see cref="OperationCanceledException"/> when the caller cancels.
     /// </summary>
     Task<FlmProcessResult> RunAsync(
         IReadOnlyList<string> arguments,
@@ -55,9 +58,16 @@ public interface IFlmProcess : IAsyncDisposable
     /// <summary>Raised for every parsed output line, on a background thread.</summary>
     event EventHandler<FlmOutputLine>? Output;
 
-    /// <summary>Raised once when the process exits.</summary>
+    /// <summary>
+    /// Raised once when the process exits, after all <see cref="Output"/>
+    /// callbacks have completed.
+    /// </summary>
     event EventHandler<int>? Exited;
 
+    /// <summary>
+    /// Completes once the process has exited and its buffered output has been
+    /// delivered.
+    /// </summary>
     Task<int> WaitForExitAsync(CancellationToken cancellationToken = default);
 
     /// <summary>Requests a graceful stop, then kills the tree after a grace period.</summary>
@@ -71,23 +81,37 @@ public sealed class FlmCli(IFlmLocator locator, ILogger<FlmCli> logger) : IFlmCl
         TimeSpan? timeout = null,
         CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var exe = locator.ExecutablePath
             ?? throw new InvalidOperationException("找不到 flm.exe，请先安装 FastFlowLM。");
 
-        var psi = BuildStartInfo(exe, arguments);
+        // 短命令不应保持 stdin 重定向打开：任何等待输入的子命令都会挂到超时。
+        var psi = BuildStartInfo(exe, arguments, redirectInput: false);
 
         using var process = new Process { StartInfo = psi };
         logger.LogDebug("Running: {Exe} {Args}", exe, string.Join(' ', arguments));
 
-        if (!process.Start())
+        try
         {
-            throw new InvalidOperationException("无法启动 flm 进程。");
+            if (!process.Start())
+            {
+                throw new InvalidOperationException("无法启动 flm 进程。");
+            }
+        }
+        catch (Win32Exception ex)
+        {
+            throw new InvalidOperationException($"无法启动 flm 进程：{ex.Message}", ex);
         }
 
-        var stdoutTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
-        var stderrTask = process.StandardError.ReadToEndAsync(cancellationToken);
+        // 两条管道必须并发读取，否则子进程写满另一条管道时会互相死锁。
+        // 不传取消 token：进程被杀后管道自然到达 EOF，读取任务才能可靠收尾。
+        var stdoutTask = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
+        var stderrTask = process.StandardError.ReadToEndAsync(CancellationToken.None);
 
-        using var timeoutCts = timeout is { } t ? new CancellationTokenSource(t) : null;
+        using var timeoutCts = timeout is { } t
+            ? new CancellationTokenSource(t < TimeSpan.Zero ? TimeSpan.Zero : t)
+            : null;
         using var linked = timeoutCts is null
             ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken)
             : CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
@@ -99,6 +123,19 @@ public sealed class FlmCli(IFlmLocator locator, ILogger<FlmCli> logger) : IFlmCl
         catch (OperationCanceledException)
         {
             TryKill(process);
+            await DrainReadsAsync(stdoutTask, stderrTask).ConfigureAwait(false);
+
+            // 调用方取消优先于内部超时：两者同时发生时仍按取消上报。
+            if (cancellationToken.IsCancellationRequested)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+
+            if (timeoutCts is { IsCancellationRequested: true })
+            {
+                throw new TimeoutException($"flm 命令超过 {timeout} 未结束，已终止进程。");
+            }
+
             throw;
         }
 
@@ -116,7 +153,7 @@ public sealed class FlmCli(IFlmLocator locator, ILogger<FlmCli> logger) : IFlmCl
         var exe = locator.ExecutablePath
             ?? throw new InvalidOperationException("找不到 flm.exe，请先安装 FastFlowLM。");
 
-        var psi = BuildStartInfo(exe, arguments);
+        var psi = BuildStartInfo(exe, arguments, redirectInput: true);
         if (environment is not null)
         {
             foreach (var (key, value) in environment)
@@ -129,7 +166,7 @@ public sealed class FlmCli(IFlmLocator locator, ILogger<FlmCli> logger) : IFlmCl
         return new FlmProcess(psi, logger);
     }
 
-    private static ProcessStartInfo BuildStartInfo(string exe, IReadOnlyList<string> arguments)
+    private static ProcessStartInfo BuildStartInfo(string exe, IReadOnlyList<string> arguments, bool redirectInput)
     {
         var psi = new ProcessStartInfo
         {
@@ -138,7 +175,7 @@ public sealed class FlmCli(IFlmLocator locator, ILogger<FlmCli> logger) : IFlmCl
             CreateNoWindow = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
-            RedirectStandardInput = true,
+            RedirectStandardInput = redirectInput,
             // flm writes UTF-8 to a pipe; without this Windows decodes as the OEM code page.
             StandardOutputEncoding = Encoding.UTF8,
             StandardErrorEncoding = Encoding.UTF8,
@@ -165,18 +202,46 @@ public sealed class FlmCli(IFlmLocator locator, ILogger<FlmCli> logger) : IFlmCl
         {
             // Already gone.
         }
-        catch (System.ComponentModel.Win32Exception)
+        catch (Win32Exception)
         {
             // Cannot kill (permissions); nothing more to do.
+        }
+    }
+
+    /// <summary>
+    /// Waits (bounded) for the stdout/stderr readers after the child was killed,
+    /// both to observe any fault and so a grandchild that inherited the pipe
+    /// handle cannot keep the caller waiting forever.
+    /// </summary>
+    private static async Task DrainReadsAsync(Task<string> stdoutTask, Task<string> stderrTask)
+    {
+        var reads = Task.WhenAll(stdoutTask, stderrTask);
+        try
+        {
+            await reads.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            // 管道可能仍被孙进程持有；挂一个观察器，避免它将来 fault 时无人观察。
+            _ = reads.ContinueWith(static task => _ = task.Exception, TaskContinuationOptions.OnlyOnFaulted);
+        }
+        catch (Exception)
+        {
+            // 进程被杀后读取任务可能因管道关闭/对象释放而失败，在这里已被观察。
         }
     }
 }
 
 internal sealed class FlmProcess : IFlmProcess
 {
+    /// <summary>After exit, how long to wait for buffered pipe output to drain.</summary>
+    private static readonly TimeSpan OutputDrainTimeout = TimeSpan.FromSeconds(1);
+
     private readonly Process _process;
     private readonly ILogger _logger;
     private readonly TaskCompletionSource<int> _exited = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource _outputClosed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource _errorClosed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int _disposed;
 
     public FlmProcess(ProcessStartInfo psi, ILogger logger)
@@ -184,11 +249,23 @@ internal sealed class FlmProcess : IFlmProcess
         _logger = logger;
         _process = new Process { StartInfo = psi, EnableRaisingEvents = true };
         _process.OutputDataReceived += OnOutputData;
-        _process.ErrorDataReceived += OnOutputData;
+        _process.ErrorDataReceived += OnErrorData;
         _process.Exited += OnExited;
 
-        if (!_process.Start())
+        bool started;
+        try
         {
+            started = _process.Start();
+        }
+        catch (Win32Exception ex)
+        {
+            _process.Dispose();
+            throw new InvalidOperationException($"无法启动 flm 进程：{ex.Message}", ex);
+        }
+
+        if (!started)
+        {
+            _process.Dispose();
             throw new InvalidOperationException("无法启动 flm 进程。");
         }
 
@@ -213,7 +290,7 @@ internal sealed class FlmProcess : IFlmProcess
         }
     }
 
-    public int ExitCode => HasExited ? _process.ExitCode : -1;
+    public int ExitCode => HasExited ? GetExitCode() : -1;
 
     public event EventHandler<FlmOutputLine>? Output;
 
@@ -224,25 +301,80 @@ internal sealed class FlmProcess : IFlmProcess
 
     private void OnOutputData(object sender, DataReceivedEventArgs e)
     {
+        // e.Data == null 是 Process 的约定：stdout 已到 EOF。
         if (e.Data is null)
         {
+            _outputClosed.TrySetResult();
             return;
         }
 
         foreach (var line in AnsiLineSplitter.Split(e.Data))
         {
+            RaiseOutput(line);
+        }
+    }
+
+    private void OnErrorData(object sender, DataReceivedEventArgs e)
+    {
+        if (e.Data is null)
+        {
+            _errorClosed.TrySetResult();
+            return;
+        }
+
+        foreach (var line in AnsiLineSplitter.Split(e.Data))
+        {
+            RaiseOutput(line);
+        }
+    }
+
+    private void RaiseOutput(FlmOutputLine line)
+    {
+        try
+        {
             Output?.Invoke(this, line);
+        }
+        catch (Exception ex)
+        {
+            // 订阅者在后台读取线程上抛异常会直接终止进程；记录后继续。
+            _logger.LogError(ex, "flm output handler failed for process {Id}", Id);
         }
     }
 
     private void OnExited(object? sender, EventArgs e)
     {
-        // Bounded wait so trailing buffered output is delivered before we report exit.
-        _process.WaitForExit(500);
-        var code = _process.ExitCode;
+        // Process 的 Exited 可能早于管道里的最后几行输出：异步读取线程还在投递。
+        // 有界等待两个流都到 EOF，保证所有 Output 回调先于 Exited 完成；上限 1s，
+        // 因为继承了管道句柄的子进程可能永远不关管道。
+        if (!Task.WhenAll(_outputClosed.Task, _errorClosed.Task).Wait(OutputDrainTimeout))
+        {
+            _logger.LogDebug("flm process {Id} exited with output still buffered", Id);
+        }
+
+        var code = GetExitCode();
         _logger.LogInformation("flm process {Id} exited with {Code}", Id, code);
         _exited.TrySetResult(code);
-        Exited?.Invoke(this, code);
+
+        try
+        {
+            Exited?.Invoke(this, code);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "flm exit handler failed for process {Id}", Id);
+        }
+    }
+
+    private int GetExitCode()
+    {
+        try
+        {
+            return _process.ExitCode;
+        }
+        catch (InvalidOperationException)
+        {
+            return -1;
+        }
     }
 
     public async Task StopAsync(TimeSpan? gracePeriod = null)
@@ -256,26 +388,25 @@ internal sealed class FlmProcess : IFlmProcess
 
         try
         {
-            // Ctrl+C is the documented way to stop the CLI; a closed stdin also
-            // makes the interactive loop exit. Try stdin first, it is gentler.
+            // flm serve 的交互循环认 "/bye"；关闭 stdin（EOF）也能让只读 stdin
+            // 的进程退出。两者都试，优先温和方式。关掉 stdin 后不能再写。
             await _process.StandardInput.WriteLineAsync("/bye").ConfigureAwait(false);
             await _process.StandardInput.FlushAsync().ConfigureAwait(false);
+            _process.StandardInput.Close();
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException)
+        {
+            // stdin 已关闭或进程已退出，继续走等待/强杀。
+        }
 
-            using var cts = new CancellationTokenSource(grace);
-            await _exited.Task.WaitAsync(cts.Token).ConfigureAwait(false);
+        try
+        {
+            await _exited.Task.WaitAsync(grace).ConfigureAwait(false);
             return;
         }
-        catch (OperationCanceledException)
+        catch (TimeoutException)
         {
-            // Fell through to kill.
-        }
-        catch (IOException)
-        {
-            // stdin was already closed.
-        }
-        catch (InvalidOperationException)
-        {
-            return;
+            // 进程不响应 "/bye"/EOF，强杀。
         }
 
         try
@@ -288,7 +419,12 @@ internal sealed class FlmProcess : IFlmProcess
 
             await _exited.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException or System.ComponentModel.Win32Exception)
+        catch (TimeoutException)
+        {
+            // OnExited 迟迟没跑：不再阻塞调用方（DisposeAsync 也不能在这里卡住）。
+            _logger.LogWarning("flm process {Id} did not report exit after being killed", Id);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException or Win32Exception)
         {
             _logger.LogError(ex, "Failed to stop flm process {Id}", Id);
         }
@@ -301,11 +437,29 @@ internal sealed class FlmProcess : IFlmProcess
             return;
         }
 
-        _process.OutputDataReceived -= OnOutputData;
-        _process.ErrorDataReceived -= OnOutputData;
-        _process.Exited -= OnExited;
-
-        await StopAsync().ConfigureAwait(false);
-        _process.Dispose();
+        try
+        {
+            // 必须先 StopAsync 再退订：OnExited 是完成 _exited 的唯一路径，
+            // 先退订会让 StopAsync 永远等不到退出并拖到超时。
+            await StopAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Error while stopping flm process {Id}", Id);
+        }
+        finally
+        {
+            try
+            {
+                _process.OutputDataReceived -= OnOutputData;
+                _process.ErrorDataReceived -= OnErrorData;
+                _process.Exited -= OnExited;
+                _process.Dispose();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Error while disposing flm process");
+            }
+        }
     }
 }

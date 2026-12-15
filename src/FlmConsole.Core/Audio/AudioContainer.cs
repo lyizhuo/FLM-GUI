@@ -25,8 +25,14 @@ public enum AudioContainer
     /// <summary>Ogg carrying Vorbis, Opus or FLAC.</summary>
     Ogg,
 
-    /// <summary>WebM/Matroska. The FLM decoder handles Opus tracks only.</summary>
+    /// <summary>Ogg carrying a codec FLM cannot decode (Speex, Theora, ...).</summary>
+    OggUnsupported,
+
+    /// <summary>WebM/Matroska whose first audio track is Opus.</summary>
     Matroska,
+
+    /// <summary>WebM/Matroska without an Opus audio track (AAC, Vorbis, ...).</summary>
+    MatroskaUnsupported,
 
     /// <summary>ISO base media (m4a, mp4, mov, 3gp): AAC or ALAC audio.</summary>
     Mp4,
@@ -53,9 +59,12 @@ public static class AudioContainerExtensions
     /// Verified against <c>src/common/audio/audio_decoder.cpp</c> in FLM
     /// v1.0.14: the reader ships dr_wav/dr_flac/dr_mp3 (public domain or MIT-0)
     /// plus libvorbis/libopus (BSD-3), and rejects AAC on purpose so it never
-    /// has to bundle a patent-licensed decoder. Matroska counts as supported
-    /// because WebM/Opus is what browser recorders produce, but a Matroska file
-    /// carrying AAC is rejected by the server.
+    /// has to bundle a patent-licensed decoder. Ogg is only supported for
+    /// Vorbis/Opus/FLAC and Matroska only when its first audio track is Opus,
+    /// matching <c>decode_ogg</c> and <c>decode_matroska</c>; other codecs are
+    /// classified as <see cref="AudioContainer.OggUnsupported"/> or
+    /// <see cref="AudioContainer.MatroskaUnsupported"/> so they are converted
+    /// before upload instead of being rejected by the server.
     /// </remarks>
     public static bool IsDecodedByFlm(this AudioContainer container) => container switch
     {

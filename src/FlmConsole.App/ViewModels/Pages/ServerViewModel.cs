@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Net;
 using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -112,7 +113,15 @@ public sealed partial class ServerViewModel : PageViewModel
     private string _stateText = "已停止";
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowStopButton))]
     private bool _isRunning;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowStopButton))]
+    private bool _isStarting;
+
+    /// <summary>Stop is offered while the server is running or still starting.</summary>
+    public bool ShowStopButton => IsRunning || IsStarting;
 
     [ObservableProperty]
     private bool _isBusy;
@@ -125,6 +134,9 @@ public sealed partial class ServerViewModel : PageViewModel
 
     [ObservableProperty]
     private int _queuedRequests;
+
+    [ObservableProperty]
+    private int _activeRequests;
 
     [ObservableProperty]
     private bool _acceleratorBusy;
@@ -146,6 +158,7 @@ public sealed partial class ServerViewModel : PageViewModel
     protected override async Task OnFirstActivateAsync(CancellationToken cancellationToken)
     {
         await LoadModelChoicesAsync(cancellationToken).ConfigureAwait(true);
+        ApplyRunningSettingsIfAny();
         SyncServerState(_host.State);
     }
 
@@ -155,7 +168,45 @@ public sealed partial class ServerViewModel : PageViewModel
         // after a download: without it the pickers would keep showing the set
         // they saw when the page first opened.
         await LoadModelChoicesAsync(cancellationToken).ConfigureAwait(true);
+        ApplyRunningSettingsIfAny();
         SyncServerState(_host.State);
+    }
+
+    /// <summary>
+    /// A server started from the overview, transcription or translation page
+    /// may be running with settings the form never saw. Mirror them into the
+    /// form so the page does not display a configuration that is not in use.
+    /// Only called on activation, never on state changes or user edits.
+    /// </summary>
+    private void ApplyRunningSettingsIfAny()
+    {
+        if (_host.State != ServerState.Running || _host.CurrentSettings is not { } running)
+        {
+            return;
+        }
+
+        ChatModel = ChatModelsSource.FirstOrDefault(m => m.Tag == running.ChatModel);
+        AsrModel = AsrModelsSource.FirstOrDefault(m => m.Tag == running.AsrModel);
+        EmbeddingModel = EmbeddingModelsSource.FirstOrDefault(m => m.Tag == running.EmbeddingModel);
+        DecisionModel = DecisionModelsSource.FirstOrDefault(m => m.Tag == running.DecisionModel);
+        Port = running.Port;
+        HostName = running.Host;
+        if (running.ContextLength is { } context && context > 0)
+        {
+            ContextLength = context;
+        }
+
+        if (PowerModes.Contains(running.PowerMode))
+        {
+            PowerMode = running.PowerMode;
+        }
+
+        QueueLength = running.QueueLength;
+        MaxSockets = running.MaxSockets;
+        CorsEnabled = running.Cors;
+        QuietMode = running.Quiet;
+        AutoModelEnabled = running.AutoModel;
+        PrefixCacheEnabled = (running.PrefixSlots ?? 0) != 0;
     }
 
     private async Task LoadModelChoicesAsync(CancellationToken cancellationToken)
@@ -198,6 +249,7 @@ public sealed partial class ServerViewModel : PageViewModel
     public void SyncServerState(ServerState state)
     {
         IsRunning = state == ServerState.Running;
+        IsStarting = state == ServerState.Starting;
         StateText = state switch
         {
             ServerState.Running => "运行中",
@@ -207,16 +259,64 @@ public sealed partial class ServerViewModel : PageViewModel
             _ => "已停止",
         };
 
-        if (_host.CurrentSettings is { } settings)
-        {
-            EndpointText = $"{settings.Host}:{settings.Port}";
-            BaseUrl = $"http://{settings.Host}:{settings.Port}/v1";
-        }
+        // The status card must never read "—" while the form beside it shows a
+        // real host and port; only a running server's settings can differ.
+        RefreshEndpoint();
 
         StartCommand.NotifyCanExecuteChanged();
         StopCommand.NotifyCanExecuteChanged();
         RestartCommand.NotifyCanExecuteChanged();
     }
+
+    partial void OnPortChanged(int value) => RefreshEndpoint();
+
+    partial void OnHostNameChanged(string value) => RefreshEndpoint();
+
+    private void RefreshEndpoint()
+    {
+        var running = IsRunning ? _host.CurrentSettings : null;
+        var host = NormalizeHost(running?.Host ?? HostName);
+        var port = running?.Port ?? Port;
+        var urlHost = FormatHostForUrl(host);
+        EndpointText = $"{urlHost}:{port}";
+        BaseUrl = $"http://{urlHost}:{port}/v1";
+    }
+
+    /// <summary>Wildcard bind addresses are not navigable; show/use loopback instead.</summary>
+    private static string NormalizeHost(string? host)
+    {
+        var value = (host ?? string.Empty).Trim();
+        if (value.Length == 0 || value is "*" or "+")
+        {
+            return "127.0.0.1";
+        }
+
+        if (value.Length > 2 && value[0] == '[' && value[^1] == ']')
+        {
+            value = value[1..^1];
+        }
+
+        if (IPAddress.TryParse(value, out var address))
+        {
+            if (address.Equals(IPAddress.Any))
+            {
+                return "127.0.0.1";
+            }
+
+            if (address.Equals(IPAddress.IPv6Any))
+            {
+                return "::1";
+            }
+        }
+
+        return value;
+    }
+
+    private static string FormatHostForUrl(string host) =>
+        IPAddress.TryParse(host, out var address) &&
+        address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6
+            ? $"[{host}]"
+            : host;
 
     // ---------------------------------------------------------------- commands
 
@@ -229,6 +329,16 @@ public sealed partial class ServerViewModel : PageViewModel
     [RelayCommand(CanExecute = nameof(CanStart))]
     private async Task StartAsync()
     {
+        if (!CanStart())
+        {
+            return;
+        }
+
+        if (!ValidateConnectionSettings())
+        {
+            return;
+        }
+
         IsBusy = true;
         try
         {
@@ -240,10 +350,25 @@ public sealed partial class ServerViewModel : PageViewModel
             {
                 _notifications.Success("服务已启动", settings.ToCommandLine());
             }
+            else if (_host.State == ServerState.Stopped)
+            {
+                _notifications.Warning("服务启动已取消");
+            }
             else
             {
                 _notifications.Error("服务启动失败", "详情见服务日志");
             }
+        }
+        catch (OperationCanceledException)
+        {
+            AppendLog("服务启动已取消");
+            _notifications.Warning("服务启动已取消");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to start the FLM server");
+            AppendLog($"启动失败：{ex.Message}");
+            _notifications.Error("服务启动失败", ex.Message);
         }
         finally
         {
@@ -252,11 +377,16 @@ public sealed partial class ServerViewModel : PageViewModel
         }
     }
 
-    private bool CanStart() => !IsRunning && !IsBusy;
+    private bool CanStart() => !IsBusy && (_host.State is ServerState.Stopped or ServerState.Failed);
 
     [RelayCommand(CanExecute = nameof(CanStop))]
     private async Task StopAsync()
     {
+        if (!CanStop())
+        {
+            return;
+        }
+
         IsBusy = true;
         try
         {
@@ -264,6 +394,15 @@ public sealed partial class ServerViewModel : PageViewModel
             AppendLog("服务已停止");
             _notifications.Warning("服务已停止");
         }
+        catch (OperationCanceledException)
+        {
+            _notifications.Warning("停止已取消");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to stop the FLM server");
+            _notifications.Error("停止失败", ex.Message);
+        }
         finally
         {
             IsBusy = false;
@@ -271,26 +410,50 @@ public sealed partial class ServerViewModel : PageViewModel
         }
     }
 
-    private bool CanStop() => IsRunning;
+    private bool CanStop() => _host.State is (ServerState.Running or ServerState.Starting);
 
     [RelayCommand(CanExecute = nameof(CanRestart))]
     private async Task RestartAsync()
     {
+        if (!CanRestart())
+        {
+            return;
+        }
+
+        if (!ValidateConnectionSettings())
+        {
+            return;
+        }
+
         IsBusy = true;
         try
         {
             AppendLog("重启服务…");
             await _host.StopAsync().ConfigureAwait(true);
-            var ok = await _host.StartAsync(BuildSettings()).ConfigureAwait(true);
+            var settings = BuildSettings();
+            var ok = await _host.StartAsync(settings).ConfigureAwait(true);
             if (ok)
             {
-                _notifications.Success("服务已重启");
+                _notifications.Success("服务已重启", settings.ToCommandLine());
+            }
+            else if (_host.State == ServerState.Stopped)
+            {
+                _notifications.Warning("服务重启已取消");
             }
             else
             {
                 _notifications.Error("重启失败");
             }
         }
+        catch (OperationCanceledException)
+        {
+            _notifications.Warning("服务重启已取消");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to restart the FLM server");
+            _notifications.Error("重启失败", ex.Message);
+        }
         finally
         {
             IsBusy = false;
@@ -298,29 +461,41 @@ public sealed partial class ServerViewModel : PageViewModel
         }
     }
 
-    private bool CanRestart() => IsRunning && !IsBusy;
+    private bool CanRestart() => _host.State == ServerState.Running && !IsBusy;
 
     [RelayCommand]
     private async Task TestAsync()
     {
-        var health = await _client.GetHealthAsync().ConfigureAwait(true);
-        if (health is null)
+        try
         {
-            _notifications.Error("无法连接服务", "请先启动服务模式");
-            return;
-        }
+            var health = await _client.GetHealthAsync().ConfigureAwait(true);
+            if (health is null)
+            {
+                _notifications.Error("无法连接服务", "请先启动服务模式");
+                return;
+            }
 
-        if (!health.IsReady)
+            if (!health.IsReady)
+            {
+                _notifications.Error($"服务返回 HTTP {health.StatusCode}", "进程在监听端口，但尚未就绪");
+                return;
+            }
+
+            _notifications.Success(
+                health.Version is { Length: > 0 } version
+                    ? $"服务在线（FLM v{version}）"
+                    : "服务在线",
+                $"已应答 /v1/version（HTTP {health.StatusCode}）");
+        }
+        catch (OperationCanceledException)
         {
-            _notifications.Error($"服务返回 HTTP {health.StatusCode}", "进程在监听端口，但尚未就绪");
-            return;
+            _notifications.Warning("健康检查已取消");
         }
-
-        _notifications.Success(
-            health.Version is { Length: > 0 } version
-                ? $"服务在线（FLM v{version}）"
-                : "服务在线",
-            $"已应答 /v1/version（HTTP {health.StatusCode}）");
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Health check failed");
+            _notifications.Error("无法连接服务", ex.Message);
+        }
     }
 
     [RelayCommand]
@@ -348,13 +523,9 @@ public sealed partial class ServerViewModel : PageViewModel
     /// <summary>Refreshes the live counters from a device snapshot.</summary>
     public void ApplyDeviceSnapshot(DeviceSnapshot? snapshot)
     {
-        if (snapshot is null)
-        {
-            return;
-        }
-
-        QueuedRequests = snapshot.QueuedRequests;
-        AcceleratorBusy = snapshot.AcceleratorBusy;
+        QueuedRequests = snapshot?.QueuedRequests ?? 0;
+        ActiveRequests = snapshot?.ActiveRequests ?? 0;
+        AcceleratorBusy = snapshot?.AcceleratorBusy ?? false;
     }
 
     private void AppendLogFromAnyThread(string line)
@@ -424,7 +595,7 @@ public sealed partial class ServerViewModel : PageViewModel
         EmbeddingModel = EmbeddingModel?.Tag,
         DecisionModel = DecisionModel?.Tag,
         Port = Port,
-        Host = HostName,
+        Host = HostName.Trim(),
         ContextLength = ContextLength > 0 ? ContextLength : null,
         PowerMode = PowerMode,
         QueueLength = QueueLength,
@@ -434,6 +605,50 @@ public sealed partial class ServerViewModel : PageViewModel
         AutoModel = AutoModelEnabled,
         PrefixSlots = PrefixCacheEnabled ? 8 : 0,
     };
+
+    private bool ValidateConnectionSettings()
+    {
+        if (Port is < 1 or > 65535)
+        {
+            _notifications.Error("端口无效", "端口必须在 1–65535 之间。");
+            return false;
+        }
+
+        if (!IsValidHost(HostName))
+        {
+            _notifications.Error("Host 无效", "Host 需为 localhost、IP 地址、主机名，或 * / 0.0.0.0。");
+            return false;
+        }
+
+        return true;
+    }
+
+    private static bool IsValidHost(string? host)
+    {
+        if (string.IsNullOrWhiteSpace(host))
+        {
+            return false;
+        }
+
+        var value = host.Trim();
+        if (value is "*" or "+" or "0.0.0.0" or "::")
+        {
+            return true;
+        }
+
+        if (value.IndexOfAny(['/', '\\', '?', '#', '@', ' ', '\t']) >= 0)
+        {
+            return false;
+        }
+
+        var candidate = value.StartsWith('[') && value.EndsWith(']') ? value[1..^1] : value;
+        if (IPAddress.TryParse(candidate, out _))
+        {
+            return true;
+        }
+
+        return Uri.CheckHostName(candidate) is UriHostNameType.Dns or UriHostNameType.IPv4 or UriHostNameType.IPv6;
+    }
 
     private static ObservableCollection<EndpointRow> CreateEndpoints() =>
     [

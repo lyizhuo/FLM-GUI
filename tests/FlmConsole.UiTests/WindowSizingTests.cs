@@ -1,5 +1,6 @@
 using System.Windows;
 using FlmConsole.App.Controls;
+using System.Windows.Controls;
 
 namespace FlmConsole.UiTests;
 
@@ -69,6 +70,44 @@ public class WindowSizingTests
 
         Assert.True(size.Width > 0);
         Assert.True(size.Height > 0);
+        Assert.True(size.Width <= workArea.Width);
+        Assert.True(size.Height <= workArea.Height);
+    }
+
+    [Fact]
+    public void SavedSize_BelowDesignMinimum_FallsBackToDefault()
+    {
+        // A corrupt/hand-edited settings.json with a 200x150 window must not
+        // open a tiny unusable window or lower MinWidth to match it.
+        var size = WindowSizing.Resolve(LaptopWorkArea, new Size(200, 150));
+
+        Assert.Equal(WindowSizing.DefaultSize, size);
+    }
+
+    [Fact]
+    public void SavedSize_JustBelowDesignMinimum_FallsBackToDefault()
+    {
+        var size = WindowSizing.Resolve(LaptopWorkArea, new Size(899, 600));
+
+        Assert.Equal(WindowSizing.DefaultSize, size);
+    }
+
+    [Fact]
+    public void SavedSize_WithNaN_FallsBackToDefault()
+    {
+        var size = WindowSizing.Resolve(LaptopWorkArea, new Size(double.NaN, 700));
+
+        Assert.Equal(WindowSizing.DefaultSize, size);
+    }
+
+    [Fact]
+    public void SavedSize_BelowMinimumOnTinyScreen_StillFitsWorkArea()
+    {
+        var workArea = new Size(800, 600);
+        var size = WindowSizing.Resolve(workArea, new Size(400, 300));
+
+        Assert.NotEqual(new Size(400, 300), size);
+        Assert.True(size.Width > 0 && size.Height > 0);
         Assert.True(size.Width <= workArea.Width);
         Assert.True(size.Height <= workArea.Height);
     }

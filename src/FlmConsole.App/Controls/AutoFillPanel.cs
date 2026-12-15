@@ -47,7 +47,8 @@ public sealed class AutoFillPanel : Panel
 
     protected override Size MeasureOverride(Size availableSize)
     {
-        var (columns, itemWidth) = ResolveColumns(availableSize.Width);
+        var children = VisibleChildren();
+        var (columns, itemWidth) = ResolveColumns(availableSize.Width, children.Count);
 
         // Cards have their own intrinsic height, so measure with an unbounded
         // height rather than a fixed row height.
@@ -55,13 +56,8 @@ public sealed class AutoFillPanel : Panel
         var rowHeight = 0d;
         var inRow = 0;
 
-        foreach (UIElement child in InternalChildren)
+        foreach (var child in children)
         {
-            if (child is null)
-            {
-                continue;
-            }
-
             child.Measure(new Size(itemWidth, double.PositiveInfinity));
             rowHeight = Math.Max(rowHeight, child.DesiredSize.Height);
             inRow++;
@@ -85,16 +81,21 @@ public sealed class AutoFillPanel : Panel
 
         var totalHeight = rowHeights.Sum() + Gap * Math.Max(0, rowHeights.Count - 1);
 
-        var width = double.IsInfinity(availableSize.Width)
-            ? Math.Max(itemWidth, MinItemWidth)
-            : availableSize.Width;
+        var width = double.IsFinite(availableSize.Width)
+            ? Math.Max(0, availableSize.Width)
+            : Math.Max(itemWidth, MinItemWidth);
 
         return new Size(width, totalHeight);
     }
 
     protected override Size ArrangeOverride(Size finalSize)
     {
-        var (columns, itemWidth) = ResolveColumns(finalSize.Width);
+        var children = VisibleChildren();
+        var (columns, itemWidth) = ResolveColumns(finalSize.Width, children.Count);
+        if (children.Count == 0)
+        {
+            return finalSize;
+        }
 
         // Reuse the heights measured in the measure pass when the width did not
         // change. Re-measuring 78 card templates inside arrange cost seconds.
@@ -111,13 +112,8 @@ public sealed class AutoFillPanel : Panel
             var rowHeight = 0d;
             var inRow = 0;
 
-            foreach (UIElement child in InternalChildren)
+            foreach (var child in children)
             {
-                if (child is null)
-                {
-                    continue;
-                }
-
                 child.Measure(new Size(itemWidth, double.PositiveInfinity));
                 rowHeight = Math.Max(rowHeight, child.DesiredSize.Height);
                 inRow++;
@@ -140,13 +136,8 @@ public sealed class AutoFillPanel : Panel
         var col = 0;
         var rowIndex = 0;
 
-        foreach (UIElement child in InternalChildren)
+        foreach (var child in children)
         {
-            if (child is null)
-            {
-                continue;
-            }
-
             var height = rowIndex < rowHeights.Count ? rowHeights[rowIndex] : child.DesiredSize.Height;
             var x = col * (itemWidth + Gap);
 
@@ -167,12 +158,12 @@ public sealed class AutoFillPanel : Panel
     /// <summary>
     /// Works out how many columns fit and how wide each one is.
     /// </summary>
-    private (int Columns, double ItemWidth) ResolveColumns(double availableWidth)
+    private (int Columns, double ItemWidth) ResolveColumns(double availableWidth, int visibleCount)
     {
-        var gap = Gap;
+        var gap = Math.Max(0, Gap);
         var min = Math.Max(1d, MinItemWidth);
 
-        if (double.IsInfinity(availableWidth) || double.IsNaN(availableWidth) || availableWidth <= 0)
+        if (!double.IsFinite(availableWidth) || availableWidth <= 0)
         {
             return (1, min);
         }
@@ -181,15 +172,33 @@ public sealed class AutoFillPanel : Panel
         var columns = (int)Math.Floor((availableWidth + gap) / (min + gap));
         columns = Math.Max(1, columns);
 
-        // Never use more columns than there are children: an empty trailing cell
-        // would make the visible items stretch past their natural width.
-        var count = InternalChildren.Count;
-        if (count > 0)
+        // Never use more columns than there are visible children: an empty
+        // trailing cell would make the visible items stretch past their natural
+        // width. Collapsed children must not reserve a cell either.
+        if (visibleCount > 0)
         {
-            columns = Math.Min(columns, count);
+            columns = Math.Min(columns, visibleCount);
         }
 
         var itemWidth = (availableWidth - gap * (columns - 1)) / columns;
         return (columns, Math.Max(min, itemWidth));
+    }
+
+    /// <summary>
+    /// Collapsed children are skipped entirely (no cell, no row height), just
+    /// like <see cref="ResponsiveGrid"/>.
+    /// </summary>
+    private List<UIElement> VisibleChildren()
+    {
+        var visible = new List<UIElement>(InternalChildren.Count);
+        foreach (UIElement child in InternalChildren)
+        {
+            if (child is not null && child.Visibility != Visibility.Collapsed)
+            {
+                visible.Add(child);
+            }
+        }
+
+        return visible;
     }
 }
